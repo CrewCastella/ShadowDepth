@@ -100,6 +100,13 @@ class FilesTest(unittest.TestCase):
         for name in ("local_models.py", "capture_window.ps1"):
             self.assertIn(f'/x "{name}"', line)
 
+    def test_installer_does_not_cut_off_a_program_pipeline(self):
+        # PowerShell 5.1 では、プログラムの出力を Select-Object -First に流すと途中で打ち切られ、
+        # 終了コードが -1 になる（インストールがほぼ毎回失敗した）
+        for line in (setup.ROOT / "install.ps1").read_text(encoding="ascii").splitlines():
+            if "& $" in line and not line.lstrip().startswith("#"):
+                self.assertNotRegex(line, r"\|\s*Select-Object\b.*-First", line)
+
     def test_powershell_installer_is_ascii(self):
         # Windows PowerShell 5.1 は BOM の無い UTF-8 を読み違える
         for name in ["install.ps1", "install.cmd"]:

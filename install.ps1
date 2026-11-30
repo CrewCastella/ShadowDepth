@@ -46,8 +46,11 @@ function Install-ShadowDepth {
     & $uv python install 3.12
     if ($LASTEXITCODE) { throw 'uv could not install Python 3.12.' }
     # The base interpreter managed by uv, never a venv: setup.py may recreate .venv.
-    $python = (& $uv python find --managed-python --system 3.12 | Select-Object -First 1)
-    if ($LASTEXITCODE -or -not $python) { throw 'Python 3.12 was not found after installation.' }
+    # Collect all output first. Piping a program into "Select-Object -First 1" stops the pipeline
+    # while it may still be running, and Windows PowerShell 5.1 then reports exit code -1.
+    $found = @(& $uv python find --managed-python --system 3.12)
+    if ($LASTEXITCODE -or -not $found) { throw "Python 3.12 was not found after installation (uv exit code $LASTEXITCODE)." }
+    $python = $found[0]
 
     $arguments = @('-I', (Join-Path $root 'installer\setup.py'), '--backend', $Backend)
     if ($Gfx) { $arguments += @('--gfx', $Gfx) }
