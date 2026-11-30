@@ -1,13 +1,13 @@
-"""THE FOCUS: 写真に後からピントを合わせるローカルサーバー。
+"""ShadowDepth: 写真に後からピントを合わせるローカルサーバー。
 
-深度推定は MoGe-2 ViT-L（depth.py）。結果は cache/ に保存し、
-ボケ処理はブラウザ側（WebGL）でリアルタイムに行う。
+深度推定は MoGe-2 ViT-L（depth.py に登録されたモデル）。結果は cache/ に保存し、
+ボケ処理とレタッチはブラウザ側（WebGL）でリアルタイムに行う。
 
 読み込む写真は「選んだファイル」か「選んだフォルダの中身」。どちらもセッション中の一覧
 （_photos）に登録され、登録済みの写真だけが API から読める。
 API を使えるのは、起動時の URL で開いた画面だけ（security.py）。
 
-usage: python thefocus/server.py [--port 8765] [--photos <フォルダ>]
+usage: python shadowdepth/server.py [--port 8765] [--photos <フォルダ>]
 """
 
 import os
@@ -35,13 +35,12 @@ APP_DIR = Path(__file__).resolve().parent
 PROJECT = APP_DIR.parent
 CACHE = PROJECT / "cache"
 SETTINGS = CACHE / "settings.json"
-DEPTH_CACHE = CACHE / "depth" / f"moge2-l-{depth.REVISION[:8]}"
 EXTS = {".png", ".jpg", ".jpeg"}
 VRCHAT_DIR = Path.home() / "Pictures" / "VRChat"
 
 _gpu_lock = threading.Lock()
 _state_lock = threading.Lock()
-_model = None
+_models: dict = {}  # key -> 読み込み済みのモデル
 _photos: dict[str, Path] = {}  # id -> path（表示順）
 _source: dict = {"mode": "files", "folder": None}
 
@@ -141,10 +140,11 @@ def state() -> dict:
     return {
         "source": src,
         "out_dir": str(out_dir()),
-        "model": {"downloaded": depth.is_downloaded(), "size": depth.DOWNLOAD_SIZE},
+        "models": [{"key": m.key, "label": m.label, "badge": m.badge, "size": m.size,
+                    "downloaded": m.is_downloaded()} for m in depth.MODELS.values()],
         "photos": [
             {"id": pid, "name": p.name, "path": str(p),
-             "cached": depth_cache_path(p).exists()}
+             "cached": {k: depth_cache_path(p, k).exists() for k in depth.MODELS}}
             for pid, p in items
         ],
     }
@@ -159,32 +159,30 @@ def resolve_photo(pid: str) -> Path:
 
 
 # ---------- 深度・サムネイル ----------
-def depth_cache_path(path: Path) -> Path:
-    return DEPTH_CACHE / f"{_cache_key(path)}.npy"
+def depth_cache_path(path: Path, key: str) -> Path:
+    return CACHE / "depth" / depth.MODELS[key].cache_dir / f"{_cache_key(path)}.npy"
 
 
-def get_model():
-    global _model
-    if _model is None:
+def get_model(key: str):
+    if key not in _models:
         t0 = time.perf_counter()
-        _model = depth.load_model()
-        print(f"[model] {depth.REPO} loaded in {time.perf_counter() - t0:.1f}s", flush=True)
-    return _model
+        _models[key] = depth.MODELS[key].load()
+        print(f"[model] {key} loaded in {time.perf_counter() - t0:.1f}s", flush=True)
+    return _models[key]
 
 
-def compute_inverse_depth(path: Path) -> np.ndarray:
+def compute_inverse_depth(path: Path, key: str) -> np.ndarray:
     """逆深度 (1/m, 無限遠は 0) を float16 で返す。キャッシュがあればそれを使う。"""
-    cache = depth_cache_path(path)
+    cache = depth_cache_path(path, key)
     if cache.exists():
         return np.load(cache)
     with _gpu_lock:
         if cache.exists():
             return np.load(cache)
-        model = get_model()
-        rgb = depth.load_rgb(path)
+        model = get_model(key)
         t0 = time.perf_counter()
-        inv = depth.predict_inverse_depth(model, rgb).astype(np.float16)
-        print(f"[depth] {path.name} {time.perf_counter() - t0:.1f}s", flush=True)
+        inv = depth.MODELS[key].predict(model, path).astype(np.float16)
+        print(f"[depth] {key} {path.name} {time.perf_counter() - t0:.1f}s", flush=True)
         cache.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache.with_suffix(".tmp.npy")
         np.save(tmp, inv)
@@ -234,6 +232,8 @@ class Handler(security.GuardedHandler):
         try:
             if url.path in ("/", "/index.html"):
                 return self._file(APP_DIR / "static" / "index.html", "text/html; charset=utf-8", False)
+            if url.path == "/retouch.js":
+                return self._file(APP_DIR / "static" / "retouch.js", "text/javascript; charset=utf-8", False)
             if url.path == "/api/state":
                 return self._json(state())
             if url.path == "/api/thumb":
@@ -243,7 +243,10 @@ class Handler(security.GuardedHandler):
                 ctype = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
                 return self._file(p, ctype)
             if url.path == "/api/depth":
-                inv = compute_inverse_depth(resolve_photo(q["id"]))
+                key = q.get("model") or next(iter(depth.MODELS))
+                if key not in depth.MODELS:
+                    return self._json({"error": "unknown model"}, 400)
+                inv = compute_inverse_depth(resolve_photo(q["id"]), key)
                 h, w = inv.shape
                 return self._send(200, inv.astype("<f2").tobytes(), "application/octet-stream",
                                   {"X-Width": str(w), "X-Height": str(h), "Cache-Control": "no-store"})
@@ -278,10 +281,10 @@ class Handler(security.GuardedHandler):
                     return self._json({"error": "PNG ではないデータは保存できません"}, 400)
                 out = out_dir()
                 out.mkdir(parents=True, exist_ok=True)
-                dst = out / f"{src.stem}_focus.png"
+                dst = out / f"{src.stem}_shadowdepth.png"
                 i = 2
                 while dst.exists():
-                    dst = out / f"{src.stem}_focus{i}.png"
+                    dst = out / f"{src.stem}_shadowdepth{i}.png"
                     i += 1
                 dst.write_bytes(body)
                 print(f"[save] {dst}", flush=True)
@@ -320,7 +323,7 @@ def main():
     ap.add_argument("--photos", type=Path, default=None, help="起動時に開くフォルダ")
     args = ap.parse_args()
     srv = make_server(args.port, args.photos)
-    print(f"THE FOCUS: ブラウザで次の URL を開いてください（この URL は他の人に見せないでください）\n"
+    print(f"ShadowDepth: ブラウザで次の URL を開いてください（この URL は他の人に見せないでください）\n"
           f"{srv.launch_url}", flush=True)
     srv.serve_forever()
 

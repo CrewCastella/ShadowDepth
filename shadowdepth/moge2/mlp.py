@@ -1,6 +1,6 @@
 # Adapted from MoGe (https://github.com/microsoft/MoGe), commit 74fbce0, file moge/model/modules/mlp.py.
 # Copyright (c) Microsoft Corporation. MIT License (see LICENSE in this folder).
-# Modified for THE FOCUS: none.
+# Modified for ShadowDepth: none.
 
 from typing import *
 import itertools

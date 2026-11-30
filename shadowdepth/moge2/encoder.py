@@ -1,6 +1,6 @@
 # Adapted from MoGe (https://github.com/microsoft/MoGe), commit 74fbce0, file moge/model/modules/dinov2_encoder.py.
 # Copyright (c) Microsoft Corporation. MIT License (see LICENSE in this folder).
-# Modified for THE FOCUS: removed training-only methods.
+# Modified for ShadowDepth: removed training-only methods.
 
 from typing import *
 import importlib

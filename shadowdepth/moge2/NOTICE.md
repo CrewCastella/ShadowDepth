@@ -13,7 +13,7 @@
 | `geometry.py` | `geometry_torch.py` と `geometry_numpy.py` から関数を4つ抜き出した | MIT（同上） |
 
 `__init__.py` と、このフォルダの外の `../depth.py`（モデルの読み込みと後処理。
-`MoGeModel.from_pretrained` と `infer` を元にしている）は THE FOCUS 側で書いたもの。
+`MoGeModel.from_pretrained` と `infer` を元にしている）は ShadowDepth 側で書いたもの。
 
 ## モデルの重み
 

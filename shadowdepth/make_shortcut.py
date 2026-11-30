@@ -1,7 +1,7 @@
-"""アイコンを作り、THE FOCUS のショートカット（.lnk）を作成する。
+"""アイコンを作り、ShadowDepth のショートカット（.lnk）を作成する。
 
-usage: python thefocus/make_shortcut.py [--desktop] [--startmenu]
-  既定ではプロジェクト直下に THE FOCUS.lnk を作る。指定した場所にも作る。
+usage: python shadowdepth/make_shortcut.py [--desktop] [--startmenu]
+  既定ではプロジェクト直下に ShadowDepth.lnk を作る。指定した場所にも作る。
 """
 
 import argparse
@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw, ImageFilter
 
 APP_DIR = Path(__file__).resolve().parent
 PROJECT = APP_DIR.parent
-ICON = APP_DIR / "thefocus.ico"
+ICON = APP_DIR / "shadowdepth.ico"
 
 
 def make_icon() -> None:
@@ -49,7 +49,7 @@ $s.TargetPath = {quote(pyw)}
 $s.Arguments = {quote(arguments)}
 $s.WorkingDirectory = {quote(PROJECT)}
 $s.IconLocation = {quote(ICON)}
-$s.Description = 'THE FOCUS - VRChat 写真に後からピントを合わせる'
+$s.Description = 'ShadowDepth - VRChat 写真に後からピントを合わせる'
 $s.Save()
 """
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
@@ -63,7 +63,7 @@ def main():
     args = ap.parse_args()
     if not ICON.exists():
         make_icon()
-    make_lnk(PROJECT / "THE FOCUS.lnk")
+    make_lnk(PROJECT / "ShadowDepth.lnk")
     for wanted, folder in [(args.desktop, "Desktop"), (args.startmenu, "Programs")]:
         if wanted:
             # OneDrive などで移動されていても正しい場所を使う
@@ -71,7 +71,7 @@ def main():
                 ["powershell", "-NoProfile", "-Command",
                  f"[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Environment]::GetFolderPath('{folder}')"],
                 capture_output=True, encoding="utf-8", check=True).stdout.strip()
-            make_lnk(Path(target) / "THE FOCUS.lnk")
+            make_lnk(Path(target) / "ShadowDepth.lnk")
 
 
 if __name__ == "__main__":

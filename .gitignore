@@ -15,4 +15,5 @@ backup/
 third_party/
 compare/
 .claude/
-thefocus/capture_window.ps1
+shadowdepth/capture_window.ps1
+shadowdepth/local_models.py

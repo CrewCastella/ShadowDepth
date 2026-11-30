@@ -1,6 +1,6 @@
 # Adapted from MoGe (https://github.com/microsoft/MoGe), commit 74fbce0, file moge/model/modules/conv_stack.py.
 # Copyright (c) Microsoft Corporation. MIT License (see LICENSE in this folder).
-# Modified for THE FOCUS: removed training-only methods; made the fp32 output projection device-independent.
+# Modified for ShadowDepth: removed training-only methods; made the fp32 output projection device-independent.
 
 from typing import *
 import itertools
@@ -163,7 +163,7 @@ class ConvStack(nn.Module):
                 x = x + feature
             x = self.res_blocks[i](x)
             # Optionally force the 1x1 output projection to run in fp32
-            # THE FOCUS: autocast(dtype=float32) is not accepted on every device (it fails on CPU),
+            # ShadowDepth: autocast(dtype=float32) is not accepted on every device (it fails on CPU),
             # so disable autocast and cast the input explicitly.
             if self.fp32_output_projection:
                 with torch.autocast(device_type=x.device.type, enabled=False):

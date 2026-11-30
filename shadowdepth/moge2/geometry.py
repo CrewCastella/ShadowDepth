@@ -1,6 +1,6 @@
 # Adapted from MoGe (https://github.com/microsoft/MoGe), commit 74fbce0, file moge/utils/geometry_torch.py and geometry_numpy.py.
 # Copyright (c) Microsoft Corporation. MIT License (see LICENSE in this folder).
-# Modified for THE FOCUS: extracted four functions.
+# Modified for ShadowDepth: extracted four functions.
 
 from functools import partial
 from typing import *

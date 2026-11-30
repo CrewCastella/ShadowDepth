@@ -5,7 +5,9 @@
 """
 
 import os
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Callable
 
 import numpy as np
 from PIL import Image, ImageOps
@@ -27,8 +29,8 @@ def is_downloaded() -> bool:
 
 
 def pick_device(torch) -> str:
-    """使うデバイス。環境変数 THEFOCUS_DEVICE (cuda / xpu / cpu) で指定もできる。"""
-    forced = os.environ.get("THEFOCUS_DEVICE")
+    """使うデバイス。環境変数 SHADOWDEPTH_DEVICE (cuda / xpu / cpu) で指定もできる。"""
+    forced = os.environ.get("SHADOWDEPTH_DEVICE")
     if forced:
         return forced
     if torch.cuda.is_available():
@@ -85,3 +87,45 @@ def predict_inverse_depth(model, rgb: np.ndarray) -> np.ndarray:
         depth = depth * out["metric_scale"].float()[:, None, None]
         inverse = torch.where(mask, 1 / depth, 0.0)
     return inverse[0].cpu().numpy()
+
+
+# ---------- 使える深度モデルの一覧 ----------
+@dataclass(frozen=True)
+class Model:
+    """アプリが使う深度モデル 1 つ分。ここに登録したものが画面で選べる。"""
+
+    key: str  # API と画面で使う名前
+    label: str  # モデル選択の表示
+    badge: str  # 写真一覧の「計算済み」表示
+    cache_dir: str  # cache/depth/ の下のフォルダ名（モデルや版が変わったら変える）
+    size: str  # 初回ダウンロードの大きさ（表示用）
+    is_downloaded: Callable[[], bool]
+    load: Callable[[], Any]  # モデルを読み込んで返す（predict に渡される）
+    predict: Callable[[Any, Path], np.ndarray]  # 写真のパス -> 逆深度 (1/m, 無限遠は 0) float32 (H, W)
+
+
+MODELS: dict[str, Model] = {
+    "moge2": Model(
+        key="moge2", label="MoGe-2", badge="MoGe", cache_dir=f"moge2-l-{REVISION[:8]}", size=DOWNLOAD_SIZE,
+        is_downloaded=is_downloaded, load=load_model,
+        predict=lambda model, path: predict_inverse_depth(model, load_rgb(path)),
+    ),
+}
+
+
+def _register_local() -> None:
+    """公開していない追加モデル（local_models.py）があれば、一覧の先頭に加える。"""
+    try:
+        import local_models
+    except ModuleNotFoundError as e:
+        if e.name != "local_models":
+            raise
+        return
+    extra = local_models.register(Model)
+    rest = {k: v for k, v in MODELS.items() if k not in extra}
+    MODELS.clear()
+    MODELS.update(extra)
+    MODELS.update(rest)
+
+
+_register_local()

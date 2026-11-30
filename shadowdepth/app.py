@@ -1,10 +1,10 @@
-"""THE FOCUS デスクトップアプリ: ローカルサーバーを裏で起動し、専用ウィンドウ（WebView2）で開く。
+"""ShadowDepth デスクトップアプリ: ローカルサーバーを裏で起動し、専用ウィンドウ（WebView2）で開く。
 
 ショートカットは uv の venv の pythonw.exe ではなく、その元の pythonw.exe を直接起動する
 （venv の pythonw.exe は内部で python.exe を呼ぶためコンソール窓が出てしまう）。
 venv のパッケージはここで site-packages を追加して読み込む。
 
-usage: pythonw thefocus/app.py   （ログは cache/thefocus.log）
+usage: pythonw shadowdepth/app.py   （ログは cache/shadowdepth.log）
 """
 
 import ctypes
@@ -26,7 +26,7 @@ except (AttributeError, OSError):
 
 APP_DIR = Path(__file__).resolve().parent
 PROJECT = APP_DIR.parent
-LOG = PROJECT / "cache" / "thefocus.log"
+LOG = PROJECT / "cache" / "shadowdepth.log"
 
 # 元の pythonw.exe で起動されたときだけ、このフォルダの環境のパッケージを読み込む。
 # .venv はインストーラが作る環境。.venv-rocm は手で作った開発環境
@@ -47,8 +47,8 @@ sys.path.insert(0, str(APP_DIR))
 def _show_error(error: BaseException) -> None:
     """コンソールが無いので、起動できないときは画面で知らせる。"""
     ctypes.windll.user32.MessageBoxW(
-        None, f"THE FOCUS を起動できませんでした。\n\n{error}\n\n詳しくは次のログを見てください:\n{LOG}\n\n"
-        "install.cmd を実行し直すと直ることがあります。", "THE FOCUS", 0x10)
+        None, f"ShadowDepth を起動できませんでした。\n\n{error}\n\n詳しくは次のログを見てください:\n{LOG}\n\n"
+        "install.cmd を実行し直すと直ることがあります。", "ShadowDepth", 0x10)
 
 
 try:
@@ -101,12 +101,12 @@ def bind_drop(window):
 
 def main():
     # インストーラが「起動中」と分かるための目印。プロセスが終わると自動で消える
-    ctypes.windll.kernel32.CreateMutexW(None, False, "TheFocusAppMutex")
+    ctypes.windll.kernel32.CreateMutexW(None, False, "ShadowDepthAppMutex")
     srv = server.make_server(0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print(f"THE FOCUS app: {srv.url}", flush=True)  # トークン入りの URL はログに残さない
+    print(f"ShadowDepth app: {srv.url}", flush=True)  # トークン入りの URL はログに残さない
 
-    window = webview.create_window("THE FOCUS", srv.launch_url, js_api=Api(), width=1600, height=960,
+    window = webview.create_window("ShadowDepth", srv.launch_url, js_api=Api(), width=1600, height=960,
                                    min_size=(900, 600), background_color="#16171B")
     window.events.loaded += lambda: bind_drop(window)
     # private_mode=False でページの localStorage などを次回も残す

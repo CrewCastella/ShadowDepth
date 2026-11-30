@@ -9,7 +9,7 @@ from unittest import mock
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "thefocus"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shadowdepth"))
 import depth  # noqa: E402
 
 try:
@@ -40,7 +40,7 @@ class PickDeviceTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ)
         patcher.start()
         self.addCleanup(patcher.stop)
-        os.environ.pop("THEFOCUS_DEVICE", None)
+        os.environ.pop("SHADOWDEPTH_DEVICE", None)
 
     def test_priority(self):
         self.assertEqual(depth.pick_device(fake_torch(cuda=True, xpu=True)), "cuda")  # NVIDIA と AMD
@@ -49,7 +49,7 @@ class PickDeviceTest(unittest.TestCase):
         self.assertEqual(depth.pick_device(SimpleNamespace(cuda=fake_torch().cuda)), "cpu")  # xpu の無い torch
 
     def test_environment_override(self):
-        os.environ["THEFOCUS_DEVICE"] = "cpu"
+        os.environ["SHADOWDEPTH_DEVICE"] = "cpu"
         self.assertEqual(depth.pick_device(fake_torch(cuda=True)), "cpu")
 
 

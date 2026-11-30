@@ -16,7 +16,7 @@ from pathlib import Path
 
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "thefocus"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "shadowdepth"))
 import security  # noqa: E402
 import server  # noqa: E402
 
@@ -50,7 +50,7 @@ class ServerSecurityTest(unittest.TestCase):
         self.addCleanup(self.srv.shutdown)
         self.port = self.srv.server_port
         self.origin = f"http://127.0.0.1:{self.port}"
-        self.cookie = f"tf_token_{self.port}={self.srv.token}"
+        self.cookie = f"sd_token_{self.port}={self.srv.token}"
 
     def request(self, method, path, headers=None, body=None, cookie=True, host=None):
         """指定したヘッダーだけを送る（None を値にすると、そのヘッダーを送らない）。"""
@@ -98,8 +98,8 @@ class ServerSecurityTest(unittest.TestCase):
                 self.assertNotIn(self.srv.token.encode(), body)
 
     def test_cookie_values(self):
-        self.assertEqual(self.request("GET", "/api/state", cookie=f"tf_token_{self.port}=wrong")[0], 403)
-        self.assertEqual(self.request("GET", "/api/state", cookie=f"tf_token_{self.port}=\xe9\xe9")[0], 403)
+        self.assertEqual(self.request("GET", "/api/state", cookie=f"sd_token_{self.port}=wrong")[0], 403)
+        self.assertEqual(self.request("GET", "/api/state", cookie=f"sd_token_{self.port}=\xe9\xe9")[0], 403)
         # 他のローカルアプリの変わった Cookie が混ざっていても使える
         mixed = f'other={{"a": 1}}; bad name=x; {self.cookie}; z=1'
         self.assertEqual(self.request("GET", "/api/state", cookie=mixed)[0], 200)

@@ -1,4 +1,4 @@
-"""ローカルサーバーを、この PC で開いた THE FOCUS の画面以外から使えないようにする。
+"""ローカルサーバーを、この PC で開いた ShadowDepth の画面以外から使えないようにする。
 
 127.0.0.1 で待ち受けるだけでは、利用者が開いた別の Web サイトや、同じ PC の他のプログラム・
 ユーザーからの要求を防げない。すべての要求は、処理に入る前にここで次の確認を受ける。
@@ -78,7 +78,7 @@ class GuardedHandler(BaseHTTPRequestHandler):
             if given and self._is_token(given[0]):
                 return self._start_session()
 
-        if not self._is_token(self._cookie(f"tf_token_{port}")):
+        if not self._is_token(self._cookie(f"sd_token_{port}")):
             return self._reject(403, "起動時に表示された URL から開いてください（再起動すると URL は変わります）")
 
         # 同じ 127.0.0.1 の別ポートは Cookie 上は同じサイトなので、same-site も許可しない
@@ -121,7 +121,7 @@ class GuardedHandler(BaseHTTPRequestHandler):
     def _start_session(self) -> bool:
         """トークンを Cookie に移して、トークンの無い URL へ移動させる。"""
         self.send_response(303)
-        self.send_header("Set-Cookie", f"tf_token_{self.server.server_port}={self.server.token}; "
+        self.send_header("Set-Cookie", f"sd_token_{self.server.server_port}={self.server.token}; "
                                        "HttpOnly; SameSite=Strict; Path=/")
         self.send_header("Location", "/")
         self.send_header("Cache-Control", "no-store")

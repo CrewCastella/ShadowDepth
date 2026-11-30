@@ -86,12 +86,19 @@ class OptionsTest(unittest.TestCase):
 class FilesTest(unittest.TestCase):
     def test_exe_recursive_file_patterns_stay_inside_one_folder(self):
         # NSIS の File /r "dir\name" は、下の階層にある同じ名前のものもすべて取り込む。
-        # 手元の backup\...\thefocus が exe に入った不具合があったので、"dir\*.*" の形だけを許す
-        script = (setup.ROOT / "installer" / "TheFocus.nsi").read_text(encoding="utf-8")
+        # 手元の backup\...\shadowdepth が exe に入った不具合があったので、"dir\*.*" の形だけを許す
+        script = (setup.ROOT / "installer" / "ShadowDepth.nsi").read_text(encoding="utf-8")
         recursive = [line.strip() for line in script.splitlines() if line.strip().startswith("File /r ")]
         self.assertTrue(recursive)
         for line in recursive:
             self.assertTrue(line.endswith('\\*.*"'), line)
+
+    def test_exe_leaves_out_local_only_files(self):
+        # 手元だけの追加モデル（local_models.py）と開発用の撮影スクリプトは、exe に入れない
+        script = (setup.ROOT / "installer" / "ShadowDepth.nsi").read_text(encoding="utf-8")
+        line = next(l for l in script.splitlines() if l.strip().startswith("File /r ") and "shadowdepth" in l)
+        for name in ("local_models.py", "capture_window.ps1"):
+            self.assertIn(f'/x "{name}"', line)
 
     def test_powershell_installer_is_ascii(self):
         # Windows PowerShell 5.1 は BOM の無い UTF-8 を読み違える

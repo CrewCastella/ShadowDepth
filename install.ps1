@@ -1,10 +1,10 @@
-# THE FOCUS installer for Windows.
+# ShadowDepth installer for Windows.
 #
 # Keep this file ASCII only: Windows PowerShell 5.1 misreads UTF-8 without BOM, and a BOM
 # breaks "irm | iex". Messages in Japanese are printed by installer\setup.py.
 #
 # Run from a downloaded folder:   install.cmd   (double click)
-# Run without downloading first:  irm https://raw.githubusercontent.com/OWNER/TheFocus/main/install.ps1 | iex
+# Run without downloading first:  irm https://raw.githubusercontent.com/OWNER/ShadowDepth/main/install.ps1 | iex
 #
 # Options: -Backend auto|nvidia|amd|intel|cpu  -Gfx gfx1201  -SkipModel  -NoShortcut  -NoDesktop
 #          -Force  -DryRun  -PauseOnError (used by the .exe installer, so the error stays readable)
@@ -19,12 +19,12 @@ param(
     [switch]$DryRun,
     [switch]$PauseOnError,
     # Used only when there is no local source next to this script.
-    [string]$Repo = 'OWNER/TheFocus',
+    [string]$Repo = 'OWNER/ShadowDepth',
     [string]$Ref = 'main',
-    [string]$InstallDir = "$env:LOCALAPPDATA\TheFocus"
+    [string]$InstallDir = "$env:LOCALAPPDATA\ShadowDepth"
 )
 
-function Install-TheFocus {
+function Install-ShadowDepth {
     $ErrorActionPreference = 'Stop'
     if ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess) {
         throw 'Please run this with 64-bit PowerShell.'
@@ -35,7 +35,7 @@ function Install-TheFocus {
     if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'installer\setup.py'))) {
         $root = $PSScriptRoot  # install in place
     } else {
-        $root = Get-TheFocusSource
+        $root = Get-ShadowDepthSource
     }
 
     $uv = Get-Uv
@@ -57,7 +57,7 @@ function Install-TheFocus {
     if ($Force) { $arguments += '--force' }
     if ($DryRun) { $arguments += '--dry-run' }
 
-    $env:THEFOCUS_UV = $uv
+    $env:SHADOWDEPTH_UV = $uv
     & $python @arguments
     if ($LASTEXITCODE) { throw "Setup failed (exit code $LASTEXITCODE)." }
 }
@@ -75,17 +75,17 @@ function Get-Uv {
     throw 'Could not install uv. See https://docs.astral.sh/uv/getting-started/installation/'
 }
 
-function Get-TheFocusSource {
+function Get-ShadowDepthSource {
     if ($Repo -like 'OWNER/*') {
         throw 'No source found next to install.ps1. Download the repository and run install.cmd, or pass -Repo owner/name.'
     }
-    $marker = Join-Path $InstallDir '.thefocus-install'
+    $marker = Join-Path $InstallDir '.shadowdepth-install'
     if ((Test-Path $InstallDir) -and -not (Test-Path $marker) -and (Get-ChildItem -Force $InstallDir | Select-Object -First 1)) {
         throw "$InstallDir is not empty and was not created by this installer. Choose another -InstallDir."
     }
 
     Write-Host "==> Downloading $Repo ($Ref)"
-    $work = Join-Path ([IO.Path]::GetTempPath()) "thefocus-$([Guid]::NewGuid().ToString('N'))"
+    $work = Join-Path ([IO.Path]::GetTempPath()) "shadowdepth-$([Guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force $work | Out-Null
     try {
         $zip = Join-Path $work 'source.zip'
@@ -93,12 +93,12 @@ function Get-TheFocusSource {
         Expand-Archive -Path $zip -DestinationPath (Join-Path $work 'source')
         $source = Get-ChildItem -Directory (Join-Path $work 'source') | Select-Object -First 1
         if (-not $source -or -not (Test-Path (Join-Path $source.FullName 'installer\setup.py'))) {
-            throw 'The downloaded archive does not look like THE FOCUS.'
+            throw 'The downloaded archive does not look like ShadowDepth.'
         }
         New-Item -ItemType Directory -Force $InstallDir | Out-Null
         Set-Content -Path $marker -Value "$Repo $Ref" -Encoding ASCII
         # Replace program folders on update. .venv, cache and out stay.
-        foreach ($name in 'thefocus', 'installer') {
+        foreach ($name in 'shadowdepth', 'installer') {
             $old = Join-Path $InstallDir $name
             if (Test-Path $old) { Remove-Item -Recurse -Force $old }
         }
@@ -110,7 +110,7 @@ function Get-TheFocusSource {
 }
 
 try {
-    Install-TheFocus
+    Install-ShadowDepth
 } catch {
     Write-Host ''
     Write-Host "Installation failed: $($_.Exception.Message)" -ForegroundColor Red

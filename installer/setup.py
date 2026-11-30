@@ -1,4 +1,4 @@
-"""THE FOCUS のセットアップ（install.ps1 から呼ばれる。標準ライブラリだけで動く）。
+"""ShadowDepth のセットアップ（install.ps1 から呼ばれる。標準ライブラリだけで動く）。
 
 GPU を調べて、合った PyTorch と依存パッケージを .venv に入れ、モデルを取得して動作を確かめる。
 
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "cache" / "setup.log"
 VENV = ROOT / ".venv"
 VENV_PYTHON = VENV / "Scripts" / "python.exe"
-MARKER = VENV / "thefocus-backend.txt"  # このインストーラが作った環境の目印
+MARKER = VENV / "shadowdepth-backend.txt"  # このインストーラが作った環境の目印
 PYTHON_VERSION = "3.12"
 
 # AMD の公式配布元。GPU の型 (gfx) ごとの追加パッケージを指定して入れる
@@ -193,7 +193,7 @@ print(f"テスト推論に成功しました（{time.perf_counter() - t:.1f} 秒
 def venv_python(code: str, *args: str, capture: bool = True) -> bool:
     """.venv の Python でコードを実行する。capture なら出力（エラーの内容）も記録に残す。"""
     env = os.environ | {"MIOPEN_FIND_MODE": os.environ.get("MIOPEN_FIND_MODE", "FAST"), "PYTHONUTF8": "1"}
-    r = subprocess.run([str(VENV_PYTHON), "-c", code, str(ROOT / "thefocus"), *args], env=env,
+    r = subprocess.run([str(VENV_PYTHON), "-c", code, str(ROOT / "shadowdepth"), *args], env=env,
                        **({"capture_output": True, "encoding": "utf-8", "errors": "replace"} if capture else {}))
     if capture:
         output = (r.stdout + r.stderr).strip()
@@ -226,7 +226,7 @@ def default_settings() -> None:
     pictures = powershell("[Environment]::GetFolderPath('MyPictures')")
     if pictures:
         settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text(json.dumps({"out_dir": str(Path(pictures) / "THE FOCUS")}, ensure_ascii=False, indent=2),
+        settings.write_text(json.dumps({"out_dir": str(Path(pictures) / "ShadowDepth")}, ensure_ascii=False, indent=2),
                             encoding="utf-8")
 
 
@@ -272,7 +272,7 @@ def main(argv=None):
     if plan.backend == "cpu":
         print("注意: CPU では深度の計算がとても遅くなります（1枚に数分かかることがあります）。")
 
-    uv = os.environ.get("THEFOCUS_UV") or shutil.which("uv") or "uv"
+    uv = os.environ.get("SHADOWDEPTH_UV") or shutil.which("uv") or "uv"
     install_torch = [uv, "pip", "install", "--python", VENV_PYTHON, *torch_args(plan)]
     install_rest = [uv, "pip", "install", "--python", VENV_PYTHON, "-r", ROOT / "requirements.txt"]
     if args.dry_run:
@@ -289,7 +289,7 @@ def main(argv=None):
         step("残りのパッケージを入れます")
         run(install_rest)
     except subprocess.CalledProcessError:
-        fail("インストールに失敗しました。上のエラーを確認してください。THE FOCUS が起動中なら終了してください。")
+        fail("インストールに失敗しました。上のエラーを確認してください。ShadowDepth が起動中なら終了してください。")
 
     step("GPU で計算できるか確かめます" if plan.backend != "cpu" else "PyTorch を確かめます")
     if not venv_python(SMOKE, TORCH_DEVICE[plan.backend]):
@@ -315,11 +315,11 @@ def main(argv=None):
     if not args.no_shortcut:
         step("ショートカットを作ります")
         places = ["--startmenu"] if args.no_desktop else ["--desktop", "--startmenu"]
-        run([VENV_PYTHON, ROOT / "thefocus" / "make_shortcut.py", *places])
+        run([VENV_PYTHON, ROOT / "shadowdepth" / "make_shortcut.py", *places])
 
     step("完了しました")
-    print("スタートメニューなどの THE FOCUS から起動できます。" if not args.no_shortcut
-          else f'起動: "{VENV_PYTHON}" "{ROOT / "thefocus" / "app.py"}"')
+    print("スタートメニューなどの ShadowDepth から起動できます。" if not args.no_shortcut
+          else f'起動: "{VENV_PYTHON}" "{ROOT / "shadowdepth" / "app.py"}"')
 
 
 if __name__ == "__main__":
