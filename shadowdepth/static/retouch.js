@@ -19,6 +19,11 @@ const Retouch = (() => {
       ["haze", "奥のかすみ", 0, 100, 0, "奥にいくほど霞ませて、空気感を出します"],
       ["split", "手前暖色／奥寒色", 0, 100, 0, "手前を暖かく、奥を冷たい色にして距離感を出します"],
     ] },
+    { id: "tone", title: "トーンカーブ", items: [
+      ["curveDark", "暗部", -100, 100, 0, "暗い部分の階調を上下します"],
+      ["curveMid", "中間調", -100, 100, 0, "中間の明るさを上下します"],
+      ["curveLight", "明部", -100, 100, 0, "明るい部分の階調を上下します"],
+    ] },
     { id: "basic", title: "基本調整", items: [
       ["exposure", "明るさ", -100, 100, 0, "全体の明るさ（±100 で約 ±1.5 段）"],
       ["contrast", "コントラスト", -100, 100, 0, ""],
@@ -31,6 +36,13 @@ const Retouch = (() => {
   ];
   const ITEMS = GROUPS.flatMap((g) => g.items);
   const defaults = () => Object.fromEntries(ITEMS.map((it) => [it[0], it[4]]));
+  const PRESETS = [
+    { name: "やわらか", values: { contrast: -14, saturation: -8, curveDark: 35, curveLight: -18, temp: 8 } },
+    { name: "鮮やか", values: { contrast: 16, saturation: 22, curveDark: -18, curveLight: 18 } },
+    { name: "シネマ", values: { contrast: 12, saturation: -18, temp: -10, curveDark: 20, curveLight: -15, vignette: 18 } },
+    { name: "モノクロ", values: { saturation: -100, contrast: 18, curveDark: -12, curveLight: 12 } },
+  ];
+  const applyPreset = (values, preset) => ({ ...defaults(), bgStart: values.bgStart, ...preset.values });
 
   // 「背景の境界」以外がすべて初期値（0）なら、レタッチは何もしない（描画も飛ばす）
   const isNeutral = (v) => ITEMS.every(([id,,,, def]) => id === "bgStart" || v[id] === def);
@@ -55,6 +67,7 @@ const Retouch = (() => {
       temp: v.temp / 100, bgTemp: v.bgTemp / 100, split: v.split / 100,
       hl: v.highlights / 100, sh: v.shadows / 100, vig: v.vignette / 100,
       shade: v.shade / 100, haze: v.haze / 100, bgStart: v.bgStart / 100,
+      curveDark: v.curveDark / 100, curveMid: v.curveMid / 100, curveLight: v.curveLight / 100,
     };
   }
 
@@ -146,6 +159,6 @@ const Retouch = (() => {
     return { values: v, notes };
   }
 
-  return { GROUPS, ITEMS, defaults, isNeutral, depthPos, bgMask, uniforms, hazeTone, suggest, EV_PER_UNIT };
+  return { GROUPS, ITEMS, PRESETS, defaults, applyPreset, isNeutral, depthPos, bgMask, uniforms, hazeTone, suggest, EV_PER_UNIT };
 })();
 if (typeof module !== "undefined") module.exports = Retouch;

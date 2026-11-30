@@ -30,6 +30,27 @@ test("スライダーの初期値は範囲の中にある", () => {
   for (const [id, , lo, hi, def] of R.ITEMS) assert.ok(lo <= def && def <= hi, id);
 });
 
+test("プリセットは既存の調整を置き換え、背景の境界を保つ", () => {
+  for (const preset of R.PRESETS) {
+    const v = R.applyPreset({ ...R.defaults(), bgStart: 40, exposure: 99 }, preset);
+    assert.equal(v.bgStart, 40);
+    assert.equal(v.exposure, 0);
+    assert.ok(!R.isNeutral(v));
+    for (const [id, , lo, hi] of R.ITEMS) assert.ok(v[id] >= lo && v[id] <= hi, id);
+    const u = R.uniforms(v);
+    for (const value of Object.values(u)) assert.ok(Number.isFinite(value));
+  }
+});
+
+test("トーン調整はシェーダー用の値に変換される", () => {
+  const v = { ...R.defaults(), curveDark: -100, curveMid: 50, curveLight: 100 };
+  assert.ok(!R.isNeutral(v));
+  const u = R.uniforms(v);
+  assert.equal(u.curveDark, -1);
+  assert.equal(u.curveMid, 0.5);
+  assert.equal(u.curveLight, 1);
+});
+
 test("深度位置: ピントが 0、奥が +1、手前が -1", () => {
   assert.equal(R.depthPos(0.5, 0.5, 0, 1), 0);
   assert.equal(R.depthPos(0, 0.5, 0, 1), 1);

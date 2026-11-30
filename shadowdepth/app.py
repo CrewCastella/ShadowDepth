@@ -107,10 +107,12 @@ def main():
     print(f"ShadowDepth app: {srv.url}", flush=True)  # トークン入りの URL はログに残さない
 
     window = webview.create_window("ShadowDepth", srv.launch_url, js_api=Api(), width=1600, height=960,
-                                   min_size=(900, 600), background_color="#16171B")
+                                   min_size=(900, 600), background_color="#0F0E17")
     window.events.loaded += lambda: bind_drop(window)
     # private_mode=False でページの localStorage などを次回も残す
-    webview.start(private_mode=False, storage_path=str(PROJECT / "cache" / "webview"))
+    # icon を渡さないと、ウィンドウとタスクバーが Python のアイコンになる
+    webview.start(private_mode=False, storage_path=str(PROJECT / "cache" / "webview"),
+                  icon=str(APP_DIR / "shadowdepth.ico"))
     srv.shutdown()
 
 

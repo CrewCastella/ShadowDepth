@@ -88,7 +88,8 @@ class ServerSecurityTest(unittest.TestCase):
         self.assertNotIn(self.srv.token.encode(), body)
 
     def test_everything_needs_the_token(self):
-        for path in ["/", "/index.html", "/api/state", f"/api/thumb?id={self.photo_id}",
+        for path in ["/", "/index.html", "/api/state", "/favicon.ico", "/crop.js",
+                     f"/api/thumb?id={self.photo_id}",
                      f"/api/image?id={self.photo_id}", f"/api/depth?id={self.photo_id}", "/?token=wrong",
                      f"/api/state?token={self.srv.token}"]:
             with self.subTest(path=path.replace(self.srv.token, "<token>")):
@@ -189,6 +190,13 @@ class ServerSecurityTest(unittest.TestCase):
         self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(self.request("GET", f"/api/thumb?id={self.photo_id}")[0], 200)
         self.assertEqual(self.request("GET", f"/api/image?id={self.photo_id}")[0], 200)
+        for script in ["/retouch.js", "/crop.js"]:
+            status, headers, _ = self.request("GET", script)
+            self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
+        status, headers, body = self.request("GET", "/favicon.ico")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "image/x-icon")
+        self.assertTrue(body.startswith(b"\x00\x00\x01\x00"))
         self.assertEqual(self.post_json("/api/out-dir", {"path": str(self.tmp / "new-out")})[0], 200)
         self.assertEqual(self.post_json("/api/open-files", {"paths": [str(self.tmp / "photo.png")]})[0], 200)
 

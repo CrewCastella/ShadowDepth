@@ -4,120 +4,679 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ShadowDepth</title>
+<link rel="icon" href="/favicon.ico" type="image/x-icon">
+<meta name="theme-color" content="#f6f5fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f0e17" media="(prefers-color-scheme: dark)">
+<script>
+  try {
+    const t = localStorage.getItem("sd.theme");
+    if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+  } catch (e) {}
+</script>
 <style>
-  :root { --bg:#16171b; --panel:#1f2026; --line:#30323a; --fg:#e6e6ea; --dim:#9a9ca6; --acc:#7aa2ff; }
-  * { box-sizing: border-box; }
-  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
-    font: 14px/1.4 "Segoe UI", "Yu Gothic UI", sans-serif; }
-  body { display:flex; }
-  aside { width:220px; flex:none; display:flex; flex-direction:column; background:var(--panel); border-right:1px solid var(--line); }
-  #src { display:flex; gap:6px; padding:8px 8px 4px; }
-  #src .act { flex:1; }
-  #srcInfo { padding:2px 10px 6px; color:var(--dim); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #list { flex:1; overflow-y:auto; padding:0 8px 8px; }
-  #empty { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px; color:var(--dim); }
-  #empty .act { font-size:16px; padding:10px 26px; }
-  #outDir { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #list .item { position:relative; margin-bottom:8px; border-radius:6px; overflow:hidden; cursor:pointer; border:2px solid transparent; }
-  #list .item.sel { border-color:var(--acc); }
-  #list img { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; background:#000; }
-  #list .badges { position:absolute; right:4px; bottom:4px; display:flex; gap:3px; }
-  #list .badge { font-size:10px; padding:1px 5px; border-radius:3px; background:#000a; color:var(--dim); }
-  #list .badge.on { background:var(--acc); color:#000; }
-  main { flex:1; display:flex; flex-direction:column; min-width:0; }
-  header { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); }
-  label { display:flex; align-items:center; gap:6px; color:var(--dim); }
-  input[type=range] { width:160px; }
-  button.act { background:var(--acc); color:#000; border:none; border-radius:6px; padding:6px 14px; cursor:pointer; font:inherit; }
-  button.act:disabled { opacity:.4; cursor:default; }
-  button.sub { background:none; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 12px; cursor:pointer; font:inherit; }
-  #status { color:var(--dim); margin-left:auto; white-space:nowrap; }
-  #stage { flex:1; position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; }
-  canvas { display:block; cursor:crosshair; }
-  #mark { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border:2px solid #fff; border-radius:50%;
-    box-shadow:0 0 0 1px #0008; pointer-events:none; display:none; }
-  #busy { position:absolute; left:50%; top:16px; transform:translateX(-50%); background:#000c; padding:6px 14px; border-radius:16px; display:none; }
-  #drop { position:fixed; inset:0; z-index:10; display:none; align-items:center; justify-content:center; pointer-events:none;
-    background:#000a; font-size:18px; }
-  #drop::before { content:""; position:absolute; inset:12px; border:2px dashed var(--acc); border-radius:12px; }
-  #hint { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); color:var(--dim); font-size:12px; background:#0008; padding:3px 10px; border-radius:10px;
-    white-space:nowrap; max-width:calc(100% - 24px); overflow:hidden; text-overflow:ellipsis; pointer-events:none; }
-  #cmpTag { position:absolute; left:12px; top:12px; display:none; background:#000c; padding:4px 12px; border-radius:12px; font-size:12px; }
-  .seg { display:flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
-  .seg[hidden] { display:none; }
-  .seg button { background:none; color:var(--dim); border:none; padding:6px 12px; cursor:pointer; font:inherit; }
-  .seg button.on { background:var(--acc); color:#000; }
-  /* レタッチ（右のパネル） */
-  #rt { width:272px; flex:none; display:flex; flex-direction:column; background:var(--panel); border-left:1px solid var(--line); }
-  #rtHead { display:flex; flex-wrap:wrap; gap:6px; padding:8px; border-bottom:1px solid var(--line); }
-  #rtHead .wide { flex-basis:100%; }
-  #rtNotes { margin-top:8px; padding:6px 8px; border-radius:6px; background:#0003; color:var(--dim); font-size:12px; }
-  #rtNotes:empty { display:none; }
-  #rtNotes div { margin:2px 0; }
-  #rtBody { flex:1; overflow-y:auto; padding:0 10px 14px; }
-  #rt h3 { margin:14px 0 4px; font-size:12px; font-weight:600; color:var(--dim); letter-spacing:.04em; }
-  .rt-row { display:grid; grid-template-columns:1fr auto; align-items:center; column-gap:8px; padding:3px 0; }
-  .rt-row output { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-width:30px; text-align:right; }
-  .rt-row.changed output, .rt-row.changed .n { color:var(--acc); }
-  .rt-row input[type=range] { grid-column:1 / 3; width:100%; }
-  body[inert] aside, body[inert] header { opacity:.5; }
+  /* ═══ tokens ═══ */
+  :root {
+    color-scheme: light;
+    --bg: #f5f4fa; --bg-elev: #fbfaff; --surface: #ffffff; --surface-2: #efedf8; --surface-3: #e0dcf1; --field: #f9f8fd;
+    --ink: #1b1929; --ink-soft: #4a4661; --ink-faint: #6b6685;
+    --line: rgba(52, 40, 112, .1); --line-strong: rgba(52, 40, 112, .18);
+    --primary: #6a45e6; --primary-hover: #5a36d4; --on-primary: #ffffff;
+    --accent: #5a38cf; --brand: #7c5cf5; --brand-soft: rgba(124, 92, 245, .18);
+    --accent-wash: rgba(124, 92, 245, .08); --view-bg: #1a1530;
+    --ok: #2f7a55; --warn: #b9701c; --error: #c23d52; --error-wash: rgba(194, 61, 82, .1);
+    --backdrop: rgba(28, 22, 56, .34);
+    --shadow-sm: 0 1px 2px rgba(40, 28, 96, .07);
+    --shadow-md: 0 1px 2px rgba(40, 28, 96, .05), 0 8px 24px -10px rgba(40, 28, 96, .16);
+    --shadow-lg: 0 2px 6px rgba(40, 28, 96, .06), 0 24px 56px -16px rgba(40, 28, 96, .28);
+
+    /* Windows 標準のフォントだけを使う。Noto Sans JP が無い環境は Yu Gothic UI になる */
+    --sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    --display: "Segoe UI Variable Display", "Segoe UI", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    --label: 600 11px/1.2 var(--sans);
+
+    --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-xl: 12px;
+    --ease: cubic-bezier(.2, .7, .2, 1);
+    --column: 780px;
+    --gutter: clamp(16px, 4vw, 40px);
+  }
+  /* dark: keep this block and :root[data-theme="dark"] identical */
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg: #0f0e17; --bg-elev: #15131f; --surface: #1b1928; --surface-2: #232033; --surface-3: #322e49; --field: #181624;
+      --ink: #efedf9; --ink-soft: #c4c0da; --ink-faint: #928daf;
+      --line: rgba(190, 178, 255, .1); --line-strong: rgba(190, 178, 255, .18);
+      --primary: #7c5cf5; --primary-hover: #8d71fa; --on-primary: #ffffff;
+      --accent: #b9a8ff; --brand: #9579ff; --brand-soft: rgba(149, 121, 255, .22);
+      --accent-wash: rgba(149, 121, 255, .1); --view-bg: #1a1530;
+      --ok: #8fd0a8; --warn: #f0b05e; --error: #f2949f; --error-wash: rgba(242, 148, 159, .12);
+      --backdrop: rgba(6, 5, 12, .62);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
+      --shadow-md: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px -10px rgba(0, 0, 0, .55);
+      --shadow-lg: 0 2px 6px rgba(0, 0, 0, .3), 0 24px 56px -16px rgba(0, 0, 0, .7);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f0e17; --bg-elev: #15131f; --surface: #1b1928; --surface-2: #232033; --surface-3: #322e49; --field: #181624;
+    --ink: #efedf9; --ink-soft: #c4c0da; --ink-faint: #928daf;
+    --line: rgba(190, 178, 255, .1); --line-strong: rgba(190, 178, 255, .18);
+    --primary: #7c5cf5; --primary-hover: #8d71fa; --on-primary: #ffffff;
+    --accent: #b9a8ff; --brand: #9579ff; --brand-soft: rgba(149, 121, 255, .22);
+    --accent-wash: rgba(149, 121, 255, .1); --view-bg: #1a1530;
+    --ok: #8fd0a8; --warn: #f0b05e; --error: #f2949f; --error-wash: rgba(242, 148, 159, .12);
+    --backdrop: rgba(6, 5, 12, .62);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .3);
+    --shadow-md: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px -10px rgba(0, 0, 0, .55);
+    --shadow-lg: 0 2px 6px rgba(0, 0, 0, .3), 0 24px 56px -16px rgba(0, 0, 0, .7);
+  }
+
+  /* ═══ base ═══ */
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    min-height: 100dvh; background: var(--bg); color: var(--ink);
+    font: 14px/1.6 var(--sans); letter-spacing: .01em;
+    -webkit-font-smoothing: antialiased; font-synthesis-style: none;
+    overflow: hidden;
+  }
+  button, select, textarea, input { font: inherit; color: inherit; letter-spacing: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  ::selection { background: var(--brand-soft); }
+  :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .ic { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  .ic-sm { width: 14px; height: 14px; }
+  .eyebrow { font: var(--label); color: var(--ink-faint); }
+  .hint { color: var(--ink-soft); font-size: 12px; line-height: 1.65; }
+
+  .skip { position: fixed; top: 10px; left: 50%; z-index: 80; padding: 8px 16px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: 12px; text-decoration: none; transform: translate(-50%, -200%); transition: transform .16s var(--ease); }
+  .skip:focus { transform: translate(-50%, 0); }
+
+  /* ═══ components ═══ */
+  .btn-primary, .btn-ghost {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 36px; padding: 0 16px; border-radius: var(--r-sm);
+    font-size: 13px; font-weight: 600; white-space: nowrap;
+    transition: background .16s, color .16s, border-color .16s;
+  }
+  .btn-primary { border: 0; background: var(--primary); color: var(--on-primary); box-shadow: var(--shadow-sm); }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+  .btn-ghost { border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-soft); font-weight: 500; }
+  .btn-ghost:hover:not(:disabled) { border-color: var(--ink-faint); color: var(--ink); background: var(--field); }
+  .btn-ghost[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--ink); }
+  .btn-ghost.danger:hover:not(:disabled) { border-color: var(--error); color: var(--error); }
+  .btn-primary:disabled, .btn-ghost:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+  .icon-btn { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-soft); transition: background .16s, color .16s; }
+  .icon-btn:hover:not(:disabled) { background: var(--accent-wash); color: var(--ink); }
+  .icon-btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn-new { width: 100%; min-height: 42px; border-radius: var(--r-md); }
+
+  .field, select.field, textarea.field {
+    min-height: 36px; padding: 7px 11px; border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    background: var(--field); color: var(--ink); font-size: 13px; transition: border-color .16s, box-shadow .16s;
+  }
+  .field:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-soft); }
+  select.field {
+    padding-right: 32px; appearance: none; -webkit-appearance: none; cursor: pointer;
+    background-image: linear-gradient(45deg, transparent 50%, var(--ink-faint) 50%), linear-gradient(135deg, var(--ink-faint) 50%, transparent 50%);
+    background-position: calc(100% - 15px) 50%, calc(100% - 10px) 50%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat;
+  }
+
+  input[type="range"] { --p: 45%; width: 100%; height: 20px; margin: 0; background: transparent; cursor: pointer; -webkit-appearance: none; appearance: none; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 999px; background: linear-gradient(90deg, var(--brand) var(--p), var(--surface-3) var(--p)); }
+  input[type="range"]::-moz-range-track { height: 4px; border-radius: 999px; background: var(--surface-3); }
+  input[type="range"]::-moz-range-progress { height: 4px; border-radius: 999px; background: var(--brand); }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5px; border: 2px solid var(--brand); border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-sm); }
+  input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid var(--brand); border-radius: 50%; background: var(--surface); box-shadow: var(--shadow-sm); }
+  input[type="range"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; border-radius: 999px; }
+  input[type="range"]:disabled { opacity: .45; cursor: not-allowed; }
+
+  .chip { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink-faint); font-size: 12px; cursor: pointer; transition: background .16s, border-color .16s, color .16s; }
+  .chip input { position: absolute; opacity: 0; pointer-events: none; }
+  .chip:has(input:checked), .chip.on { border-color: var(--brand); background: var(--brand-soft); color: var(--ink); }
+  .chip:has(input:checked)::before, .chip.on::before { content: "✓"; font-size: 10.5px; color: var(--accent); }
+  .chip:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 1px; }
+
+  .card, .set-group { border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); overflow: hidden; }
+  .floating { border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--surface); box-shadow: var(--shadow-md); }
+
+  .nav-item { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 8px 8px 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--ink-soft); font-size: 13px; text-align: left; transition: background .16s, color .16s; }
+  .nav-item:hover { background: var(--accent-wash); color: var(--ink); }
+  .nav-item.active, .nav-item[aria-current="true"] { background: var(--brand-soft); color: var(--ink); font-weight: 600; }
+
+  .toast { position: fixed; bottom: 26px; left: 50%; z-index: 70; max-width: min(620px, calc(100vw - 32px)); padding: 10px 16px; border-radius: var(--r-md); background: var(--ink); color: var(--bg); font-size: 12.5px; line-height: 1.5; text-align: center; box-shadow: var(--shadow-lg); transform: translateX(-50%); animation: toast .28s var(--ease) both; }
+  .toast.err { background: var(--error); color: var(--bg); }
+
+  /* ═══ app shell ═══ */
+  .app { display: flex; height: 100dvh; min-height: 0; }
+
+  .side { width: 284px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bg-elev); border-right: 1px solid var(--line); }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 18px 18px 16px; }
+  .logo { width: 38px; height: 38px; flex: none; }
+  /* タイトルロゴだけは Windows 標準の Bahnschrift（レンズの刻印のような直線的な字形） */
+  .brand-name { display: block; font: 300 25px/1 Bahnschrift, "DIN Alternate", var(--sans); letter-spacing: .01em; }
+  .brand-name b { font-weight: 700; }
+  .brand-sub { display: block; margin-top: 6px; color: var(--ink-faint); font-size: 11px; line-height: 1.3; }
+  .side-actions { display: grid; gap: 8px; padding: 0 14px 10px; }
+  .side-ghost { width: 100%; min-height: 34px; font-size: 12px; }
+  .side-info { padding: 0 18px 10px; color: var(--ink-faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-info:empty { display: none; }
+  .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 14px 0; padding: 10px 4px 6px; border-top: 1px solid var(--line); }
+  .count { min-width: 18px; height: 16px; padding: 0 5px; border-radius: var(--r-xs); background: var(--brand-soft); color: var(--ink); font: 600 10px/16px var(--sans); text-align: center; }
+  .side-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 10px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .side-list .nav-item { flex: none; gap: 10px; padding: 7px 8px 7px 10px; }
+  .side-list img { width: 64px; height: 40px; flex: none; object-fit: cover; border-radius: var(--r-xs); background: var(--surface-2); }
+  .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: inherit; }
+  .badges { display: flex; flex: none; gap: 3px; }
+  .badge { padding: 3px 5px; border-radius: var(--r-xs); background: var(--surface-2); color: var(--ink-faint); font: 600 9px/1 var(--sans); white-space: nowrap; }
+  .badge.on { background: var(--brand-soft); color: var(--accent); }
+  .side-foot { border-top: 1px solid var(--line); padding: 12px 16px 14px; display: grid; gap: 12px; }
+  .side-meta .eyebrow { display: block; margin-bottom: 5px; }
+  .out-link { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 0; border: 0; background: none; color: var(--ink-soft); font-size: 11.5px; text-align: left; transition: color .16s; }
+  .out-link span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+  .out-link:hover { color: var(--accent); }
+  .theme-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .theme-row .eyebrow { flex: none; }
+  .theme-row select { flex: 1; min-width: 0; height: 32px; min-height: 32px; padding: 5px 30px 5px 9px; font-size: 11.5px; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .topbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 14px var(--gutter) 0; padding: 12px 16px; z-index: 2; }
+  .show-info { flex: 1 1 180px; min-width: 0; }
+  .show-title { font: 600 15px/1.35 var(--display); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .show-sub { min-height: 15px; margin-top: 2px; color: var(--ink-faint); font-size: 11.5px; line-height: 1.3; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .show-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  .seg { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
+  .seg[hidden] { display: none; }
+  .seg button { padding: 6px 11px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-faint); font-size: 11px; font-weight: 600; transition: background .16s, color .16s, box-shadow .16s; }
+  .seg button:hover { color: var(--ink); }
+  .seg button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+  .nav-toggle, .rt-toggle { display: none; }
+
+  #stage { flex: 1; min-height: 0; position: relative; overflow: hidden; margin: 12px var(--gutter) 0; display: grid; place-items: center; }
+  #cv { position: absolute; touch-action: none; display: none; cursor: crosshair; border-radius: var(--r-sm); background: var(--surface-2); box-shadow: var(--shadow-lg); }
+  /* トリミングの枠。外側は大きな影で暗くする */
+  #cropBox { position: absolute; z-index: 2; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 0 4000px rgba(8, 6, 16, .62); cursor: move; touch-action: none; }
+  #cropBox::before, #cropBox::after { content: ""; position: absolute; border: 0 solid rgba(255, 255, 255, .45); pointer-events: none; }  /* 三分割の線 */
+  #cropBox::before { inset: 0 33.333%; border-width: 0 1px; }
+  #cropBox::after { inset: 33.333% 0; border-width: 1px 0; }
+  #cropBox b { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; }
+  #cropBox b::after { content: ""; position: absolute; inset: 7px; border: 2px solid var(--brand); border-radius: 3px; background: #fff; }
+  #cropBox [data-h="nw"] { left: 0; top: 0; cursor: nwse-resize; }
+  #cropBox [data-h="n"] { left: 50%; top: 0; cursor: ns-resize; }
+  #cropBox [data-h="ne"] { left: 100%; top: 0; cursor: nesw-resize; }
+  #cropBox [data-h="e"] { left: 100%; top: 50%; cursor: ew-resize; }
+  #cropBox [data-h="se"] { left: 100%; top: 100%; cursor: nwse-resize; }
+  #cropBox [data-h="s"] { left: 50%; top: 100%; cursor: ns-resize; }
+  #cropBox [data-h="sw"] { left: 0; top: 100%; cursor: nesw-resize; }
+  #cropBox [data-h="w"] { left: 0; top: 50%; cursor: ew-resize; }
+  .crop-bar .composer-row { min-height: 32px; gap: 8px 12px; }
+  .crop-bar select { min-height: 32px; height: 32px; padding-block: 4px; font-size: 12px; }
+  .crop-bar .btn-ghost, .crop-bar .btn-primary { min-height: 32px; padding: 0 14px; font-size: 12px; }
+  .crop-bar output { flex: 1; min-width: 9em; color: var(--ink-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #mark { position: absolute; display: none; width: 28px; height: 28px; margin: -14px 0 0 -14px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 2px var(--brand), 0 0 0 3px rgba(0, 0, 0, .35); pointer-events: none; }
+  #mark::after { content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px var(--brand); }
+  #cmpTag { position: absolute; display: none; top: 14px; left: 14px; padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); box-shadow: var(--shadow-sm); color: var(--accent); font: 600 11px/1 var(--sans); }
+  #busy { position: absolute; top: 14px; left: 50%; z-index: 3; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 24px); padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-md); color: var(--ink-soft); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform: translateX(-50%); }
+  #busyText { overflow: hidden; text-overflow: ellipsis; }
+  .pulse { display: inline-flex; flex: none; gap: 3px; }
+  .pulse i { width: 5px; height: 5px; border-radius: 50%; background: var(--brand); animation: pulse 1.4s infinite; }
+  .pulse i:nth-child(2) { animation-delay: .18s; }
+  .pulse i:nth-child(3) { animation-delay: .36s; }
+
+  .composer { margin: 12px var(--gutter) 14px; padding: 12px 16px 10px; }
+  .composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; }
+  .ctl { display: flex; flex: 1 1 190px; align-items: center; gap: 9px; min-width: 0; }
+  .ctl-label { flex: none; color: var(--ink-soft); font-size: 12px; font-weight: 600; }
+  .ctl output { flex: none; min-width: 2.4em; color: var(--ink-faint); font-size: 11.5px; line-height: 1; font-variant-numeric: tabular-nums; text-align: right; }
+  .hint-row { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); color: var(--ink-faint); font-size: 11.5px; }
+
+  #drop { position: fixed; inset: 0; z-index: 60; display: none; align-items: center; justify-content: center; background: var(--backdrop); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  #drop::before { content: ""; position: absolute; inset: 14px; border: 2px dashed var(--brand); border-radius: var(--r-xl); pointer-events: none; }
+  .drop-inner { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 26px 40px; border: 1px solid var(--line-strong); border-radius: var(--r-xl); background: var(--surface); box-shadow: var(--shadow-lg); text-align: center; }
+  .drop-inner strong { font: 600 22px/1.3 var(--display); }
+
+  #scrim { position: fixed; inset: 0; z-index: 25; display: none; background: var(--backdrop); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px); }
+  #scrim.on { display: block; animation: fade .2s ease both; }
+
+  /* ═══ retouch panel ═══ */
+  .side-right { width: 312px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bg-elev); border-left: 1px solid var(--line); }
+  .panel-head { display: flex; align-items: center; gap: 4px; padding: 14px 12px 10px 16px; }
+  .panel-title { flex: 1; margin: 0; font: 600 17px/1.3 var(--display); }
+  #hold { touch-action: none; }
+  #hold:active:not(:disabled) { background: var(--brand-soft); color: var(--ink); }
+  .rt-close { display: none; }
+
+  /* レイヤー */
+  .layers { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; border-bottom: 1px solid var(--line); }
+  .layers-head { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+  .layers-add { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+  .layers-add .btn-ghost { min-height: 34px; padding: 0 12px; font-size: 12px; }
+  #aiSelect:not([aria-pressed="true"]) { border-color: var(--brand-soft); background: var(--accent-wash); color: var(--ink); }
+  #aiSelect:hover:not(:disabled) { border-color: var(--brand); background: var(--brand-soft); }
+  #aiSelect .ic { color: var(--accent); }
+  .layer-list { max-height: clamp(96px, 28vh, 320px); overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-sm); }
+  .lr { display: flex; align-items: center; gap: 2px; padding-right: 2px; border-radius: var(--r-sm); transition: background .16s; }
+  .lr + .lr { margin-top: 2px; }
+  .lr:hover { background: var(--accent-wash); }
+  .lr.sel { background: var(--accent-wash); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  .lr.primary { background: var(--brand-soft); box-shadow: inset 0 0 0 1px var(--brand); }
+  .lr.child { margin-left: 14px; }
+  .lr-main, .lr-edit { display: flex; flex: 1; align-items: center; gap: 9px; min-width: 0; min-height: 40px; padding: 4px 4px 4px 5px; }
+  .lr-main { border: 0; border-radius: var(--r-sm); background: none; text-align: left; user-select: none; }
+  .lr-main:focus-visible { outline-offset: -2px; }
+  .lr-thumb { width: 46px; height: 30px; flex: none; border-radius: var(--r-xs); background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-strong); }
+  .lr-folder { display: grid; place-items: center; width: 24px; height: 24px; flex: none; color: var(--ink-faint); }
+  .lr-text { display: grid; min-width: 0; line-height: 1.35; }
+  .lr-name, .lr-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lr-name { font-size: 12.5px; }
+  .lr.primary .lr-name { font-weight: 600; }
+  .lr-sub { color: var(--ink-faint); font-size: 10.5px; }
+  .lr-sub.on { color: var(--accent); }
+  .lr.off .lr-thumb, .lr.off .lr-text, .lr.off .lr-folder { opacity: .42; }
+  .lr .icon-btn { width: 28px; height: 28px; flex: none; }
+  .lr .lr-more { opacity: 0; }
+  .lr:hover .lr-more, .lr:focus-within .lr-more, .lr.primary .lr-more { opacity: 1; }
+  .lr .lr-chevron { width: 20px; margin-right: -4px; }
+  .lr-chevron .ic { transition: transform .16s var(--ease); }
+  .lr-chevron[aria-expanded="true"] .ic { transform: rotate(90deg); }
+  .lr-rename { flex: 1; min-width: 0; height: 28px; min-height: 28px; padding: 3px 8px; font-size: 12.5px; }
+  .layer-empty { padding: 8px 8px 6px; color: var(--ink-faint); font-size: 11.5px; line-height: 1.65; }
+  .layer-bulk { display: flex; align-items: center; gap: 4px; padding: 4px 4px 4px 10px; border: 1px solid var(--brand); border-radius: var(--r-md); background: var(--brand-soft); }
+  .layer-bulk strong { flex: 1; min-width: 0; font-size: 11.5px; white-space: nowrap; }
+  .layer-bulk .btn-ghost { min-height: 28px; padding: 0 9px; font-size: 11.5px; }
+  .layer-bulk .icon-btn { width: 28px; height: 28px; }
+  .layer-note { padding: 0 4px; color: var(--ink-faint); font-size: 10.5px; line-height: 1.5; }
+
+  .menu { position: fixed; z-index: 75; min-width: 180px; padding: 4px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-lg); animation: fade .12s ease both; }
+  .menu button { display: block; width: 100%; padding: 7px 12px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-soft); font-size: 12.5px; text-align: left; }
+  .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--brand-soft); color: var(--ink); outline: none; }
+  .menu button:disabled { opacity: .4; cursor: default; }
+  .menu button.danger:hover:not(:disabled), .menu button.danger:focus-visible { background: var(--error-wash); color: var(--error); }
+  .menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
+
+  /* 調整の対象 */
+  .rt-target { display: flex; align-items: center; gap: 6px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); }
+  .rt-target-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+  .rt-target-text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 1.35; }
+  .rt-target .btn-ghost { min-height: 32px; padding: 0 11px; font-size: 12px; }
+
+  #rtBody { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 12px 18px; }
+  #rtNotes { margin: 0 0 12px; padding: 2px 0 2px 12px; border-left: 2px solid var(--brand); color: var(--ink-soft); font-size: 12.5px; line-height: 1.7; }
+  #rtNotes:empty { display: none; }
+  #rtNotes:not(:empty)::before { content: "自動レタッチの結果"; display: block; margin-bottom: 4px; color: var(--ink-faint); font: var(--label); }
+  #rtNotes div { margin: 2px 0; }
+  .rt-group + .rt-group { margin-top: 10px; }
+  .rt-group h4 { margin: 0; padding: 10px 14px; background: var(--surface-2); color: var(--ink-soft); font: var(--label); }
+  .rt-presets { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; }
+  .rt-presets button { padding: 5px 9px; font-size: 12px; }
+  .rt-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; padding: 8px 14px; border-top: 1px solid var(--line); transition: background .16s; }
+  .rt-row:hover { background: var(--accent-wash); }
+  .rt-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); font-size: 12px; }
+  .rt-row output { color: var(--ink-faint); font-size: 11.5px; line-height: 1; font-variant-numeric: tabular-nums; text-align: right; }
+  .rt-row input[type="range"] { grid-column: 1 / 3; width: 100%; margin-top: 2px; }
+  .rt-row.changed .n, .rt-row.changed output { color: var(--accent); }
+  .rt-foot { margin-top: 14px; color: var(--ink-faint); font-size: 11px; line-height: 1.6; }
+
+  /* 選択範囲の表示と編集 */
+  #maskPreview { position: absolute; z-index: 1; pointer-events: none; opacity: .52; border-radius: var(--r-sm); }
+  #brushRing { position: absolute; top: 0; left: 0; z-index: 2; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--brand), inset 0 0 0 1px rgba(0, 0, 0, .35); pointer-events: none; }
+  #brushRing.erase { border-style: dashed; }
+  #cv.tool-paint { cursor: none; }
+  #lasso { position: fixed; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; }
+  /* 囲んで選ぶ間とトリミング中は、写真の外の余白からもドラッグを始められる */
+  .main.selecting, .main.selecting #stage { cursor: crosshair; touch-action: none; user-select: none; }
+  .main.selecting :is(.topbar, .composer, #pickBar) { cursor: auto; }
+  #lasso polyline { fill: rgba(143, 92, 255, .2); stroke: #fff; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; filter: drop-shadow(0 0 2px #5b21d6) drop-shadow(0 0 1px #000); }
+  #pickBar { position: absolute; top: 12px; left: 50%; z-index: 3; display: flex; align-items: center; gap: 12px; width: max-content; max-width: calc(100% - 24px); padding: 6px 6px 6px 14px; border: 1px solid var(--brand); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow-md); font-size: 12.5px; transform: translateX(-50%); }
+  #pickBar .btn-ghost { min-height: 28px; padding: 0 10px; font-size: 11.5px; }
+  .mask-bar .composer-row { min-height: 32px; gap: 8px 14px; }
+  .mask-bar .btn-ghost { min-height: 32px; padding: 0 12px; font-size: 12px; }
+  .mask-bar .ctl { flex-basis: 150px; }
+  .mask-bar .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+  .toast button { margin-left: 14px; padding: 3px 10px; border: 1px solid currentColor; border-radius: var(--r-sm); background: none; color: inherit; font-size: 12px; font-weight: 600; }
+
+  /* ═══ motion ═══ */
+  @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+  @keyframes toast { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+  @keyframes pulse { 0%, 70%, 100% { opacity: .25; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-3px); } }
+
+  @media (max-width: 1060px) {
+    .btn-label { display: none; }
+    .side { position: fixed; inset: 0 auto 0 0; width: min(300px, 86vw); z-index: 30; transform: translateX(-100%); transition: transform .28s var(--ease); box-shadow: var(--shadow-lg); }
+    .side.open { transform: none; }
+    .side-right { position: fixed; inset: 0 0 0 auto; width: min(340px, 92vw); z-index: 30; transform: translateX(100%); transition: transform .28s var(--ease); box-shadow: var(--shadow-lg); }
+    .side-right.open { transform: none; }
+    .nav-toggle, .rt-toggle, .rt-close { display: grid; }
+  }
+  @media (max-width: 840px) {
+    .side-right { width: 100%; }
+    #rtBody { padding-inline: max(14px, calc((100% - var(--column)) / 2)); }
+  }
+  @media (max-width: 560px) {
+    :root { --gutter: 12px; }
+    .topbar { margin-top: 10px; padding: 10px 12px; border-radius: var(--r-lg); gap: 10px; }
+    .composer { padding: 10px 12px; border-radius: var(--r-lg); }
+    .composer-row { flex-direction: column; align-items: stretch; gap: 8px; }
+    .ctl { flex: none; }
+    .composer-row .chip { align-self: flex-start; }
+    .hint-row { display: none; }
+    .brand { padding: 16px 16px 12px; }
+  }
+  @media (hover: none) {
+    .icon-btn { min-width: 44px; min-height: 44px; }
+    .btn-primary, .btn-ghost, .chip, .mask-bar .btn-ghost, .layers-add .btn-ghost, .rt-target .btn-ghost { min-height: 44px; }
+    .lr .icon-btn { width: 40px; height: 40px; }
+    .lr .lr-more { opacity: 1; }
+    .lr .lr-chevron { width: 28px; }
+    input[type="range"] { height: 34px; }
+    #list .nav-item { padding-block: 9px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  }
+  body[inert] .side, body[inert] .topbar, body[inert] .composer, body[inert] .side-right { opacity: .5; }
 </style>
 </head>
-<body>
-<aside>
-  <div id="src">
-    <button class="act" id="openFiles" title="写真を選んで開く（Ctrl+O）">写真を開く</button>
-    <button class="sub" id="openFolder" title="フォルダ内の写真をまとめて開く">フォルダ</button>
-  </div>
-  <div id="srcInfo"></div>
-  <div id="list"></div>
-</aside>
-<main>
-  <header>
-    <div class="seg" id="model" hidden></div>
-    <label>ボケ <input type="range" id="ap" min="0" max="100" value="45"></label>
-    <label title="明るい光の点を丸ボケにする強さ">光のボケ <input type="range" id="hi" min="0" max="100" value="40"></label>
-    <label><input type="checkbox" id="showDepth"> 深度を表示</label>
-    <button class="act" id="save" disabled>保存</button>
-    <button class="sub" id="outDir" title="保存先を変更">保存先: …</button>
-    <button class="sub" id="reveal" title="保存先フォルダをエクスプローラーで開く">開く</button>
-    <span id="status"></span>
-  </header>
-  <div id="stage">
-    <canvas id="cv"></canvas>
-    <div id="mark"></div>
-    <div id="busy"></div>
-    <div id="cmpTag">元の写真</div>
-    <div id="hint">クリックでピント位置を指定 ／ ↑↓で写真切替 ／ スペース長押しで元の写真</div>
-    <div id="empty">
-      <div>ピントを合わせ直したい写真を選ぶか、ここにドラッグ&amp;ドロップしてください</div>
-      <button class="act" id="openFiles2">写真を開く</button>
-      <div style="font-size:12px">フォルダごと開く場合は左上の「フォルダ」から</div>
+<body data-mode="focus">
+<a class="skip" href="#stage">本文へ移動</a>
+<div class="app">
+  <aside class="side" id="side" aria-label="写真の一覧">
+    <div class="brand">
+      <!-- shadowdepth.ico（make_shortcut.py の make_icon）と同じ絵柄 -->
+      <svg class="logo" viewBox="16 16 480 480" aria-hidden="true">
+        <rect x="16" y="16" width="480" height="480" rx="110" fill="#1c1e28"/>
+        <g opacity=".59">
+          <circle cx="150" cy="150" r="70" fill="#ffd68c"/>
+          <circle cx="330" cy="120" r="50" fill="#ffaac8"/>
+          <circle cx="380" cy="300" r="80" fill="#8cbeff"/>
+          <circle cx="140" cy="360" r="45" fill="#c8ffd2"/>
+        </g>
+        <circle cx="256" cy="256" r="69" fill="none" stroke="#fff" stroke-width="22"/>
+        <circle cx="256" cy="256" r="16" fill="#fff"/>
+      </svg>
+      <div>
+        <span class="brand-name">Shadow<b>Depth</b></span>
+        <span class="brand-sub">Refocus &amp; Retouch</span>
+      </div>
     </div>
+    <div class="side-actions">
+      <button class="btn-primary btn-new" id="openFiles" title="写真を選んで開く（Ctrl+O）">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/></svg>
+        写真を開く
+      </button>
+      <button class="btn-ghost side-ghost" id="openFolder" title="フォルダ内の写真をまとめて開く">フォルダごと開く</button>
+    </div>
+    <div class="side-info" id="srcInfo"></div>
+    <div class="side-head">
+      <span class="eyebrow">写真</span>
+      <span class="count" id="listCount" hidden>0</span>
+    </div>
+    <div id="list" class="side-list"></div>
+    <div class="side-foot">
+      <div class="side-meta">
+        <span class="eyebrow">保存先</span>
+        <button class="out-link" id="outDir" title="保存先を変更">
+          <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/></svg>
+          <span id="outDirPath">…</span>
+        </button>
+      </div>
+      <div class="theme-row">
+        <label class="eyebrow" for="theme">表示</label>
+        <select class="field" id="theme">
+          <option value="system">システムに合わせる</option>
+          <option value="light">ライト</option>
+          <option value="dark">ダーク</option>
+        </select>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar floating">
+      <button class="icon-btn nav-toggle" id="menuBtn" aria-label="写真の一覧を開く" aria-expanded="false" aria-controls="side">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="show-info">
+        <div class="show-title" id="title">写真を選んでください</div>
+        <div class="show-sub" id="status"></div>
+      </div>
+      <div class="show-actions">
+        <div class="seg" role="group" aria-label="作業モード">
+          <button type="button" id="focusMode" class="on" aria-pressed="true">フォーカス</button>
+          <button type="button" id="editMode" aria-pressed="false">エディット</button>
+        </div>
+        <div class="seg" id="model" hidden></div>
+        <button class="btn-ghost" id="cropBtn" aria-pressed="false" disabled title="写真をトリミングします（C）。元の写真は変わりません" aria-label="トリミング">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>
+          <span class="btn-label">トリミング</span>
+        </button>
+        <button class="icon-btn" id="reveal" title="保存先フォルダを開く" aria-label="保存先フォルダを開く">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/></svg>
+        </button>
+        <button class="btn-primary" id="save" disabled title="フル解像度で書き出して保存">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11"/><path d="m7.5 9.5 4.5 4.5 4.5-4.5"/><path d="M5 20h14"/></svg>
+          <span class="btn-label">保存</span>
+        </button>
+        <button class="icon-btn rt-toggle" id="rtToggle" hidden aria-label="レタッチのパネルを開く" aria-expanded="false" aria-controls="rt">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3"/><circle cx="15" cy="7" r="2"/><path d="M4 17h3M11 17h9"/><circle cx="9" cy="17" r="2"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="stage" tabindex="-1">
+      <canvas id="cv" style="display:none"></canvas><canvas id="maskPreview" hidden></canvas>
+      <div id="brushRing" hidden></div>
+      <svg id="lasso" aria-hidden="true"><polyline points=""/></svg>
+      <div id="cropBox" hidden><b data-h="nw"></b><b data-h="n"></b><b data-h="ne"></b><b data-h="e"></b><b data-h="se"></b><b data-h="s"></b><b data-h="sw"></b><b data-h="w"></b></div>
+      <div id="pickBar" role="status" hidden><span>切り離したい被写体を、ドラッグでぐるっと囲んでください</span><button type="button" class="btn-ghost" id="pickCancel">キャンセル</button></div>
+      <div id="mark"></div>
+      <div id="cmpTag">元の写真</div>
+      <div id="busy" role="status" aria-live="polite" hidden><span class="pulse" aria-hidden="true"><i></i><i></i><i></i></span><span id="busyText"></span></div>
+    </div>
+
+    <div class="composer floating" id="focusControls">
+      <div class="composer-row">
+        <div class="ctl">
+          <label class="ctl-label" for="ap">ボケ</label>
+          <input type="range" id="ap" min="0" max="100" value="45">
+          <output id="apOut" for="ap">45</output>
+        </div>
+        <div class="ctl">
+          <label class="ctl-label" for="hi">光のボケ</label>
+          <input type="range" id="hi" min="0" max="100" value="40">
+          <output id="hiOut" for="hi">40</output>
+        </div>
+        <label class="chip"><input type="checkbox" id="showDepth"> 深度を表示</label>
+      </div>
+      <div class="hint-row" id="hint">
+        <span>クリックでピント位置を指定</span>
+        <span>↑↓ で写真を切り替え</span>
+        <span>スペース長押しで元の写真</span>
+      </div>
+    </div>
+    <div class="composer floating mask-bar" id="maskControls" role="group" aria-label="レイヤーの範囲の編集" hidden>
+      <div class="composer-row">
+        <div class="seg" role="group" aria-label="範囲の編集ツール">
+          <button type="button" data-tool="adjust" title="塗らずに調整します（V）">調整</button>
+          <button type="button" data-tool="paint" title="ブラシで範囲を足します（B）"><svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>塗る</button>
+          <button type="button" data-tool="erase" title="ブラシで範囲を削ります（E）"><svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>消す</button>
+        </div>
+        <div class="ctl">
+          <label class="ctl-label" for="brushSize">太さ</label>
+          <input type="range" id="brushSize" min="5" max="120" value="35">
+          <output id="brushOut" for="brushSize">35</output>
+        </div>
+        <label class="chip" title="このレイヤーの範囲を色で表示します（保存する画像には入りません）"><input type="checkbox" id="showMask"> 範囲を表示</label>
+        <button class="btn-ghost" id="layerInvert" title="この範囲の外側（背景など）を新しいレイヤーにします">反転して追加</button>
+      </div>
+      <div class="hint-row" id="maskHint"></div>
+    </div>
+    <div class="composer floating crop-bar" id="cropControls" role="group" aria-label="トリミング" hidden>
+      <div class="composer-row">
+        <label class="ctl-label" for="cropRatio">比率</label>
+        <select class="field" id="cropRatio">
+          <option value="free">自由</option>
+          <option value="orig">元の比率</option>
+          <option value="1:1">1 : 1</option>
+          <option value="4:5">4 : 5（縦）</option>
+          <option value="3:4">3 : 4（縦）</option>
+          <option value="9:16">9 : 16（縦）</option>
+          <option value="5:4">5 : 4（横）</option>
+          <option value="4:3">4 : 3（横）</option>
+          <option value="16:9">16 : 9（横）</option>
+        </select>
+        <output id="cropSize"></output>
+        <button class="btn-ghost" id="cropReset" title="写真全体に戻します">全体に戻す</button>
+        <button class="btn-ghost" id="cropCancel">キャンセル</button>
+        <button class="btn-primary" id="cropApply">適用</button>
+      </div>
+      <div class="hint-row"><span>角や辺をドラッグで調整</span><span>枠の中をドラッグで移動</span><span>枠の外からドラッグで選び直し</span><span>Enter で適用 / Esc でキャンセル</span></div>
+    </div>
+  </main>
+
+  <aside class="side-right" id="rt" aria-label="レタッチ" hidden>
+    <div class="panel-head">
+      <h2 class="panel-title">レタッチ</h2>
+      <button class="icon-btn" id="hold" title="押している間だけ、ボケもレタッチも無い元の写真を表示します（スペースキーでも）" aria-label="押している間、元の写真を表示">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+      </button>
+      <button class="icon-btn rt-close" id="rtClose" aria-label="レタッチを閉じる">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <section class="layers" aria-labelledby="layersTitle">
+      <div class="layers-head">
+        <span class="eyebrow" id="layersTitle">レイヤー</span>
+        <span class="count" id="layerCount" hidden></span>
+      </div>
+      <div class="layers-add">
+        <button class="btn-ghost" id="aiSelect" aria-pressed="false" title="写真の被写体をドラッグで囲んで、範囲を自動で選びます（初回はモデルをダウンロードします）">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5 1.8 4.7 4.7 1.8-4.7 1.8L11 18l-1.8-4.7-4.7-1.8 4.7-1.8L11 5Z"/><path d="M18.5 3v4M16.5 5h4"/></svg>
+          AIで被写体を選択
+        </button>
+        <button class="btn-ghost" id="layerAdd" title="空のレイヤーを作り、ブラシで範囲を塗ります">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4c-5 2-9 6-11 10l2 2c4-2 8-6 9-12Z"/><path d="M8 15c-3 0-3 3-5 4 3 2 8 1 7-3"/></svg>
+          手塗り
+        </button>
+      </div>
+      <div class="layer-list" id="layerList"></div>
+      <div class="layer-bulk" id="layerBulk" role="group" aria-label="複数選択したレイヤーの操作" hidden>
+        <strong id="bulkCount"></strong>
+        <button class="btn-ghost" id="layerGroup">グループ化</button>
+        <button class="btn-ghost" id="layerMerge">結合</button>
+        <button class="btn-ghost danger" id="layerDelete">削除</button>
+        <button class="icon-btn" id="bulkClear" aria-label="複数選択を解除" title="複数選択を解除">
+          <svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <div class="layer-note" id="layerNote" hidden>Ctrl / Shift + クリックで複数選択</div>
+    </section>
+    <div class="rt-target">
+      <div class="rt-target-text">
+        <span class="eyebrow">調整の対象</span>
+        <strong id="targetName" aria-live="polite">写真全体</strong>
+      </div>
+      <button class="btn-ghost" id="auto" disabled title="写真を解析して、対象のスライダーを自動で決めます（あとから手で直せます）">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        自動レタッチ
+      </button>
+      <button class="icon-btn" id="rtReset" title="対象のレタッチを初期状態に戻します（ボケと範囲はそのまま）" aria-label="対象のレタッチをリセット">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+      </button>
+    </div>
+    <div id="rtBody">
+      <div id="rtNotes"></div>
+    </div>
+  </aside>
+</div>
+<div id="scrim"></div>
+<div id="drop">
+  <div class="drop-inner">
+    <strong>ドロップして写真を開く</strong>
+    <span class="hint">フォルダも開けます。</span>
   </div>
-</main>
-<aside id="rt">
-  <div id="rtHead">
-    <button class="act" id="auto" title="写真を解析して、下のスライダーを自動で決めます（あとから手で直せます）" disabled>自動レタッチ</button>
-    <button class="sub" id="rtReset" title="レタッチだけを初期状態に戻します（ボケはそのまま）">リセット</button>
-    <button class="sub wide" id="hold" title="押している間だけ、ボケもレタッチも無い元の写真を表示します（スペースキーでも）">押している間 元の写真を表示</button>
-  </div>
-  <div id="rtBody"><div id="rtNotes"></div></div>
-</aside>
-<div id="drop">ドロップして写真を開く（フォルダもOK）</div>
+</div>
+
 <script src="/retouch.js"></script>
+<script src="/crop.js"></script>
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
-const cv = $("#cv"), stage = $("#stage");
+const cv = $("#cv"), stage = $("#stage"), mainArea = $(".main");
 const gl = cv.getContext("webgl2", { antialias: false, premultipliedAlpha: false });
 
+// ---------- 画面の外枠（テーマ・トースト・ドロワー） ----------
+const THEME_KEY = "sd.theme";
+function applyTheme(t) {
+  if (t === "system") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.dataset.theme = t;
+  try { localStorage.setItem(THEME_KEY, t); } catch {}
+  $("#theme").value = t;
+}
+const savedTheme = localStorage.getItem(THEME_KEY);
+applyTheme(savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system");
+$("#theme").onchange = (e) => applyTheme(e.target.value);
+
+let toastTimer = 0;
+function toast(msg, err = false, action = null) {
+  document.querySelector(".toast")?.remove();
+  clearTimeout(toastTimer);
+  const t = document.createElement("div");
+  t.className = "toast" + (err ? " err" : "");
+  t.setAttribute("role", err ? "alert" : "status");
+  t.textContent = msg;
+  t.title = msg;
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = action.label;
+    b.onclick = () => { t.remove(); action.run(); };
+    t.appendChild(b);
+  }
+  document.body.appendChild(t);
+  toastTimer = setTimeout(() => t.remove(), err || action ? 6000 : 3600);
+}
+
+// スライダーのtrackを、つまみまで色を塗る
+function fillRange(el) {
+  const min = +el.min || 0, max = +el.max || 100;
+  el.style.setProperty("--p", ((+el.value - min) / (max - min) * 100) + "%");
+}
+
+const scrim = $("#scrim"), side = $("#side"), rtPanel = $("#rt");
+function closeDrawers() {
+  side.classList.remove("open"); rtPanel.classList.remove("open"); scrim.classList.remove("on");
+  $("#menuBtn").setAttribute("aria-expanded", "false");
+  $("#rtToggle").setAttribute("aria-expanded", "false");
+}
+$("#menuBtn").onclick = () => {
+  const on = !side.classList.contains("open"); closeDrawers();
+  if (on) { side.classList.add("open"); scrim.classList.add("on"); $("#menuBtn").setAttribute("aria-expanded", "true"); }
+};
+$("#rtToggle").onclick = () => {
+  const on = !rtPanel.classList.contains("open"); closeDrawers();
+  if (on) { rtPanel.classList.add("open"); scrim.classList.add("on"); $("#rtToggle").setAttribute("aria-expanded", "true"); }
+};
+$("#rtClose").onclick = closeDrawers;
+scrim.onclick = closeDrawers;
+window.addEventListener("resize", () => {
+  if (!window.matchMedia("(max-width: 1060px)").matches) closeDrawers();
+});
+
 const st = {
+  mode: "focus",
   photos: [], idx: -1, models: [], model: localStorage.getItem("sd.model"),
   img: null, w: 0, h: 0, inv: null, invRange: [0, 1], focus: null, focusPx: null,
   token: 0, aperture: +$("#ap").value, hi: +$("#hi").value,
   rt: Retouch.defaults(),          // 今の写真のレタッチ（スライダーの値）
+  layers: [], selectedLayer: null, layerByPhoto: new Map(),
+  selection: new Set(), collapsed: new Set(),  // 複数選択中のレイヤー、閉じているグループ名
+  tool: "adjust", showMask: false, hoverLayer: null, aiPicking: false, segmenting: false,
+  thumbBase: null,                 // レイヤー一覧の縮小画像の元
   rtByPhoto: new Map(),            // 写真ごとのレタッチ（アプリを開いている間だけ覚えておく）
+  crop: null, cropping: null, cropByPhoto: new Map(),  // トリミング（適用済み・編集中・写真ごと）
   sample: null, hazeTone: 1,       // 自動レタッチ用に縮小した写真
   compare: false,                  // 「元の写真」を表示中
   exporting: false,                // 書き出し中は、画面の描画も写真の切り替えもしない
@@ -134,14 +693,13 @@ uniform int uMode; uniform vec2 uRange; uniform float uLod;
 uniform sampler2D uTiles; uniform float uTileSize; uniform float uQuality; uniform int uMaxN;
 uniform float uHi;
 out vec4 o;
-// Turbo カラーマップの多項式近似。Copyright 2019 Google LLC. SPDX-License-Identifier: Apache-2.0
-vec3 turbo(float x){
-  const vec4 kR=vec4(0.13572138,4.61539260,-42.66032258,132.13108234);
-  const vec4 kG=vec4(0.09140261,2.19418839,4.84296658,-14.18503333);
-  const vec4 kB=vec4(0.10667330,12.64194608,-60.58204836,110.36276771);
-  const vec2 kR2=vec2(-152.94239396,59.28637943), kG2=vec2(4.27729857,2.82956604), kB2=vec2(-89.90310912,27.34824973);
-  x=clamp(x,0.,1.); vec4 v4=vec4(1.,x,x*x,x*x*x); vec2 v2=v4.zw*v4.z;
-  return vec3(dot(v4,kR)+dot(v2,kR2), dot(v4,kG)+dot(v2,kG2), dot(v4,kB)+dot(v2,kB2));
+// 深度表示: 奥を濃紺紫、中を紫、手前を淡いラベンダーにしたランプ
+vec3 depthRamp(float x){
+  x = clamp(x, 0., 1.);
+  const vec3 far = vec3(0.102, 0.082, 0.188);   // --view-bg
+  const vec3 mid = vec3(0.486, 0.361, 0.961);   // --brand（ライト）
+  const vec3 near = vec3(0.937, 0.925, 1.000);
+  return x < .5 ? mix(far, mid, x * 2.) : mix(mid, near, (x - .5) * 2.);
 }
 float coc(float i){ return min(uK*abs(i-uFocus), uMaxR); }
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
@@ -161,7 +719,7 @@ void main(){
   vec2 uv = vec2(px.x, uOut.y - px.y) / uOut;
   float ci = textureLod(uInv, uv, 0.).r;
   // 出力: rgb = 線形色, a = そのピクセルの実効ボケ半径(px)。2パス目のノイズ除去で使う
-  if (uMode == 1) { o = vec4(lin(turbo((ci-uRange.x)/(uRange.y-uRange.x))), 0.); return; }
+  if (uMode == 1) { o = vec4(lin(depthRamp((ci-uRange.x)/(uRange.y-uRange.x))), 0.); return; }
   vec3 c0 = textureLod(uImg, uv, uLod).rgb;
   float cc = coc(ci);
   // 探索半径 = このピクセルに届きうる最大ボケ量（タイル単位で事前計算・周囲に膨張済み）
@@ -227,8 +785,10 @@ const FS2 = `#version 300 es
 precision highp float;
 uniform sampler2D uSrc; uniform float uDen; uniform float uDenMax;
 // レタッチ（uRt が 0 のときは何もせず、従来と同じ式で出力する）。深度は 1 番のテクスチャ
-uniform sampler2D uInv; uniform int uRt; uniform float uFocus; uniform vec2 uRange; uniform float uHazeTone;
+uniform sampler2D uInv; uniform sampler2D uMask; uniform int uLayer; uniform int uRt; uniform float uFocus; uniform vec2 uRange; uniform float uHazeTone;
 uniform float uBgStart, uEv, uBgEv, uContrast, uSat, uBgSat, uTemp, uBgTemp, uSplit, uHl, uSh, uVig, uShade, uHaze;
+uniform float uCurveDark, uCurveMid, uCurveLight;
+uniform vec4 uFrame;  // 仕上がりの枠（写真全体に対する左上と大きさ、0〜1）
 out vec4 o;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 const vec3 HAZE = vec3(0.61, 0.72, 0.89);  // 霞の色（線形）。retouch.js の hazeTone で明るさを調整する
@@ -237,6 +797,12 @@ float zpos(float i){
   float floorV = max(0.1 * (uRange.y - uRange.x), 1e-4);
   return i <= uFocus ? clamp((uFocus - i) / max(uFocus - uRange.x, floorV), 0., 1.)
                      : -clamp((i - uFocus) / max(uRange.y - uFocus, floorV), 0., 1.);
+}
+float toneCurve(float x) {
+  float dark = 1. - smoothstep(0., .5, x);
+  float light = smoothstep(.5, 1., x);
+  float mid = 1. - dark - light;
+  return clamp(x + x * (1. - x) * .32 * (dark * uCurveDark + mid * uCurveMid + light * uCurveLight), 0., 1.);
 }
 // 戻り値は sRGB（ガンマ済み）
 vec3 retouch(vec3 c, vec2 uv, vec2 size){
@@ -264,11 +830,13 @@ vec3 retouch(vec3 c, vec2 uv, vec2 size){
   g *= 1. + uHl * .4 * smoothstep(.5, 1., L);
   g = clamp(g, 0., 1.);
   g = uContrast > 0. ? mix(g, g * g * (3. - 2. * g), uContrast) : .5 + (g - .5) * (1. + uContrast * .6);
+  g = vec3(toneCurve(g.r), toneCurve(g.g), toneCurve(g.b));
   float L2 = dot(g, LUMA);
   g = L2 + (g - L2) * max(0., 1. + uSat + bg * uBgSat);
-  g *= 1. - uVig * .7 * smoothstep(.35, 1., length((uv - .5) * 2.) / 1.4142);
+  g *= 1. - uVig * .7 * smoothstep(.35, 1., length(((uv - uFrame.xy) / uFrame.zw - .5) * 2.) / 1.4142);  // 切り抜いた枠の四隅に合わせる
   return clamp(g, 0., 1.);
 }
+vec3 linLayer(vec3 c){ return pow(c, vec3(2.2)); }
 void main(){
   ivec2 p = ivec2(gl_FragCoord.xy), sz = textureSize(uSrc, 0);
   vec4 c = texelFetch(uSrc, p, 0);
@@ -284,9 +852,14 @@ void main(){
     }
   }
   vec3 col = acc / ws;
+  if (uLayer == 1) col = linLayer(col);
   vec3 g;
   if (uRt == 1) g = retouch(col, vec2(gl_FragCoord.x, float(sz.y) - gl_FragCoord.y) / vec2(sz), vec2(sz));
   else g = pow(clamp(col, 0., 1.), vec3(1./2.2));
+  if (uLayer == 1) {
+    vec2 uv = vec2(gl_FragCoord.x, float(sz.y) - gl_FragCoord.y) / vec2(sz);
+    g = mix(c.rgb, g, texture(uMask, uv).a);
+  }
   o = vec4(g, 1.);
 }`;
 
@@ -307,13 +880,13 @@ if (!gl.getExtension("EXT_color_buffer_float")) alert("このブラウザは EXT
 const prog = link(FS), prog2 = link(FS2), progTile = link(FS_TILE), progDil = link(FS_DILATE);
 const uniforms = (p, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)]));
 const U = uniforms(prog, ["uImg","uInv","uOut","uOff","uFocus","uK","uMaxR","uMode","uRange","uLod","uTiles","uTileSize","uQuality","uMaxN","uHi"]);
-const U2 = uniforms(prog2, ["uSrc","uDen","uDenMax","uInv","uRt","uFocus","uRange","uHazeTone","uBgStart","uEv","uBgEv",
-  "uContrast","uSat","uBgSat","uTemp","uBgTemp","uSplit","uHl","uSh","uVig","uShade","uHaze"]);
+const U2 = uniforms(prog2, ["uSrc","uDen","uDenMax","uInv","uMask","uLayer","uRt","uFocus","uRange","uHazeTone","uBgStart","uEv","uBgEv",
+  "uContrast","uSat","uBgSat","uTemp","uBgTemp","uSplit","uHl","uSh","uVig","uShade","uHaze","uCurveDark","uCurveMid","uCurveLight","uFrame"]);
 const UT = uniforms(progTile, ["uInv","uOut","uFocus","uK","uMaxR","uTileSize"]);
 const UD = uniforms(progDil, ["uSrc","uTileSize"]);
 // テクスチャユニット: 0=画像 1=逆深度 2=1パス目結果 3=作業用 4=膨張済みタイル 5=タイル
 gl.useProgram(prog); gl.uniform1i(U.uImg, 0); gl.uniform1i(U.uInv, 1); gl.uniform1i(U.uTiles, 4);
-gl.useProgram(prog2); gl.uniform1i(U2.uSrc, 2); gl.uniform1i(U2.uInv, 1);
+gl.useProgram(prog2); gl.uniform1i(U2.uSrc, 2); gl.uniform1i(U2.uInv, 1); gl.uniform1i(U2.uMask, 6);
 gl.useProgram(progTile); gl.uniform1i(UT.uInv, 1);
 gl.useProgram(progDil); gl.uniform1i(UD.uSrc, 5);
 const TILE = 16;
@@ -421,19 +994,26 @@ const blurReady = () => !!st.inv && st.focus != null && !st.compare;
 const retouchOn = (opts) => !!st.inv && !st.compare && !(opts.depth ?? $("#showDepth").checked) && !Retouch.isNeutral(st.rt);
 
 // 2パス目: ノイズ除去 + レタッチ + sRGB へ戻して fb（null なら画面）に描く
-function pass2(src, fb, vp, opts) {
+function pass2(src, fb, vp, opts, layer = null) {
   gl.useProgram(prog2);
-  gl.uniform1f(U2.uDen, 0.5);
+  gl.uniform1i(U2.uLayer, layer ? 1 : 0);
+  gl.uniform1f(U2.uDen, layer ? 0 : 0.5);
   gl.uniform1f(U2.uDenMax, opts.denMax);
-  const on = retouchOn(opts);
+  const values = layer ? layer.rt : st.baseRt;
+  const on = !!st.inv && !st.compare && !(opts.depth ?? $("#showDepth").checked) && !Retouch.isNeutral(values);
   gl.uniform1i(U2.uRt, on ? 1 : 0);
   if (on) {
-    const u = Retouch.uniforms(st.rt);
+    const u = Retouch.uniforms(values);
     gl.uniform1f(U2.uFocus, st.focus); gl.uniform2f(U2.uRange, st.invRange[0], st.invRange[1]);
     gl.uniform1f(U2.uHazeTone, st.hazeTone);
+    const frame = viewRect();
+    gl.uniform4f(U2.uFrame, frame.x / st.w, frame.y / st.h, frame.w / st.w, frame.h / st.h);
     for (const [name, key] of [["uBgStart","bgStart"],["uEv","ev"],["uBgEv","bgEv"],["uContrast","contrast"],["uSat","sat"],
       ["uBgSat","bgSat"],["uTemp","temp"],["uBgTemp","bgTemp"],["uSplit","split"],["uHl","hl"],["uSh","sh"],["uVig","vig"],
-      ["uShade","shade"],["uHaze","haze"]]) gl.uniform1f(U2[name], u[key]);
+      ["uShade","shade"],["uHaze","haze"],["uCurveDark","curveDark"],["uCurveMid","curveMid"],["uCurveLight","curveLight"]]) gl.uniform1f(U2[name], u[key]);
+  }
+  if (layer) {
+    gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, layer.tex);
   }
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, src.tex);
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -451,21 +1031,33 @@ function render() {
     const W = cv.width, H = cv.height, t = getPass1(W, H);
     tilePass(W, H);
     pass1(W, H, t, [0, 0, W, H], PREVIEW);
-    pass2(t, null, [0, 0, W, H], PREVIEW);
+    drawLayers(t, null, [0, 0, W, H], PREVIEW);
+    updateMaskPreview();
     placeMark();
   });
 }
 
+// キャンバスは常に写真全体。トリミング中でなければ、切り抜いた範囲（view）が画面に収まるように
+// キャンバスを拡大して位置をずらし、外側は clip-path で隠す。クリックなどの座標は写真全体のまま扱える
 function layout() {
   if (!st.w) return;
-  const r = stage.getBoundingClientRect();
-  const scale = Math.min(r.width / st.w, r.height / st.h);
+  const r = stage.getBoundingClientRect(), view = viewRect();
+  const pad = st.cropping ? { top: 18, side: 18, bottom: 18 } : st.aiPicking ? { top: 56, side: 28, bottom: 24 } : { top: 0, side: 0, bottom: 0 };
+  const boxW = Math.max(1, r.width - pad.side * 2), boxH = Math.max(1, r.height - pad.top - pad.bottom);
+  const scale = Math.min(boxW / view.w, boxH / view.h);
   const cssW = Math.floor(st.w * scale), cssH = Math.floor(st.h * scale);
+  const sx = cssW / st.w, sy = cssH / st.h;
   cv.style.width = cssW + "px"; cv.style.height = cssH + "px";
+  cv.style.left = Math.round(pad.side + (boxW - view.w * sx) / 2 - view.x * sx) + "px";
+  cv.style.top = Math.round(pad.top + (boxH - view.h * sy) / 2 - view.y * sy) + "px";
+  cv.style.clipPath = view.w === st.w && view.h === st.h ? ""
+    : `inset(${view.y * sy}px ${(st.w - view.x - view.w) * sx}px ${(st.h - view.y - view.h) * sy}px ${view.x * sx}px round var(--r-sm))`;
   const dpr = window.devicePixelRatio || 1;
-  cv.width = Math.min(st.w, Math.round(cssW * dpr));
-  cv.height = Math.min(st.h, Math.round(cssH * dpr));
-  render();
+  // 小さく切り抜くとキャンバスが大きくなるので、プレビューの画素数に上限をつけて重くならないようにする
+  const fit = Math.min(1, st.w / (cssW * dpr), Math.sqrt(boxW * boxH * 2 / (cssW * cssH)));
+  cv.width = Math.max(1, Math.round(cssW * dpr * fit));
+  cv.height = Math.max(1, Math.round(cssH * dpr * fit));
+  placeCropBox(); render();
 }
 new ResizeObserver(layout).observe(stage);
 
@@ -500,8 +1092,9 @@ function setFocusPx(x, y) {
 }
 
 function placeMark() {
-  const m = $("#mark");
-  if (!st.focusPx || !st.inv) { m.style.display = "none"; return; }
+  const m = $("#mark"), v = viewRect();
+  const inView = !!st.focusPx && st.focusPx[0] >= v.x && st.focusPx[0] <= v.x + v.w && st.focusPx[1] >= v.y && st.focusPx[1] <= v.y + v.h;
+  if (!inView || !st.inv || paintTool() || st.aiPicking || st.cropping) { m.style.display = "none"; return; }
   const cr = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
   m.style.display = "block";
   m.style.left = (cr.left - sr.left + st.focusPx[0] / st.w * cr.width) + "px";
@@ -510,19 +1103,22 @@ function placeMark() {
 
 function updateStatus() {
   const p = st.photos[st.idx];
-  let s = p ? p.name : "";
-  if (st.focus != null && st.inv) s += st.focus > 0.005 ? `　ピント: ${(1 / st.focus).toFixed(2)} m` : "　ピント: ∞";
-  $("#status").textContent = s;
+  $("#title").textContent = p ? p.name : "写真を選んでください";
+  let s = "";
+  if (st.focus != null && st.inv) s = st.focus > 0.005 ? `ピント ${(1 / st.focus).toFixed(2)} m` : "ピント ∞";
+  if (s && st.crop) s += ` · トリミング ${st.crop.w} × ${st.crop.h} px`;
+  $("#status").textContent = s || (p ? "深度を読み込んでいます" : "");
 }
 
 let busyTimer = 0;
 function busy(msg) {
   const b = $("#busy");
   clearInterval(busyTimer);
-  if (!msg) { b.style.display = "none"; return; }
+  b.hidden = !msg;
+  if (!msg) return;
   const t0 = performance.now();
-  const tick = () => { b.textContent = `${msg}（${((performance.now() - t0) / 1000).toFixed(0)}秒）`; };
-  tick(); b.style.display = "block"; busyTimer = setInterval(tick, 500);
+  const tick = () => { $("#busyText").textContent = `${msg}（${((performance.now() - t0) / 1000).toFixed(0)}秒）`; };
+  tick(); busyTimer = setInterval(tick, 500);
 }
 
 const curModel = () => st.models.find((m) => m.key === st.model);
@@ -567,18 +1163,28 @@ async function loadDepth(keepCurrent = false) {
     if (!st.focusPx) st.focusPx = [st.w >> 1, Math.round(st.h * 0.45)];
     st.focus = invAt(...st.focusPx);
     $("#save").disabled = false; $("#auto").disabled = false;
-    busy(null); updateStatus(); render();
+    busy(null); updateStatus(); syncLayers(); render();
   } catch (e) {
-    if (tok === st.token) busy("エラー: " + e.message);
+    if (tok === st.token) {
+      busy(null);
+      console.error(e);
+      $("#status").textContent = "深度を計算できませんでした";
+      toast("深度を計算できませんでした。写真を開き直すか、アプリを起動し直してください。", true);
+    }
   }
 }
 
 async function select(i) {
   if (i < 0 || i >= st.photos.length || st.exporting) return;
+  if (window.matchMedia("(max-width: 1060px)").matches) closeDrawers();
   st.idx = i; st.focusPx = null; st.focus = null;
   // 読み込みが終わるまで、前の写真の画像と深度で保存や自動レタッチができないようにする
-  st.img = null; st.inv = null; $("#save").disabled = true; $("#auto").disabled = true;
-  document.querySelectorAll("#list .item").forEach((el, j) => el.classList.toggle("sel", j === i));
+  st.img = null; st.inv = null; $("#save").disabled = true; $("#auto").disabled = true; $("#cropBtn").disabled = true;
+  updateStatus();
+  document.querySelectorAll("#list .item").forEach((el, j) => {
+    el.classList.toggle("sel", j === i);
+    if (j === i) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+  });
   document.querySelectorAll("#list .item")[i]?.scrollIntoView({ block: "nearest" });
   const p = st.photos[i], tok = ++st.token;
   loadRt(p);
@@ -590,25 +1196,787 @@ async function select(i) {
   st.img = img; st.w = img.naturalWidth; st.h = img.naturalHeight;
   uploadImage(img); blankInv(); st.inv = null;
   st.sample = makeSample(img); st.hazeTone = Retouch.hazeTone(st.sample.rgba);
+  st.thumbBase = makeThumbBase(img); renderLayers();
+  $("#cropBtn").disabled = false;
   layout(); updateStatus();
   loadDepth();
+}
+
+// ---------- 領域レイヤー ----------
+// レイヤーは「範囲（mask）」と「その範囲にかけるレタッチ（rt）」の組。配列の順に重ねてかける。
+// 同じグループのレイヤーは、配列の中で必ず連続させる（arrange）。
+const ICON = {
+  eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
+  eyeOff: '<path d="M4 4l16 16"/><path d="M10 6.2A11 11 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s3.5 6 10 6a10 10 0 0 0 4-.8"/>',
+  more: '<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/>',
+};
+const icon = (name) => `<svg class="ic ic-sm" viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function iconButton(name, cls, label, focusKey) {
+  const b = el("button", "icon-btn " + cls);
+  b.type = "button"; b.innerHTML = icon(name); b.title = label; b.setAttribute("aria-label", label);
+  b.dataset.focus = focusKey;
+  return b;
+}
+const narrow = () => window.matchMedia("(max-width: 1060px)").matches;
+const rowOf = (layer) => $("#layerList").querySelector(`.lr[data-uid="${layer.uid}"]`);
+const groupRowOf = (group) => [...$("#layerList").querySelectorAll(".lr[data-group]")].find((r) => r.dataset.group === group);
+const focusKey = (key) => $("#layerList").querySelector(`[data-focus="${key}"]`)?.focus({ preventScroll: true });
+
+function uploadMask(layer) {
+  if (!layer.tex) layer.tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, layer.tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, layer.mask);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+}
+function freeMask(layer) { gl.deleteTexture(layer.tex); layer.tex = null; }
+let layerSerial = 0;
+function newLayer(name) {
+  const mask = document.createElement("canvas");
+  const scale = 512 / Math.max(st.w, st.h);
+  mask.width = Math.max(1, Math.round(st.w * scale)); mask.height = Math.max(1, Math.round(st.h * scale));
+  const layer = { uid: ++layerSerial, name, mask, rt: Retouch.defaults(), visible: true, group: "" };
+  uploadMask(layer); return layer;
+}
+function nextName(prefix) {
+  for (let n = 1; ; n++) if (!st.layers.some((l) => l.name === `${prefix} ${n}`)) return `${prefix} ${n}`;
+}
+const membersOf = (group) => st.layers.filter((l) => l.group === group);
+const selectedList = () => st.layers.filter((l) => st.selection.has(l));
+// グループは 1 つのかたまり、単独のレイヤーは 1 つずつのかたまりに分ける
+function layerBlocks() {
+  const blocks = [], byGroup = new Map();
+  for (const layer of st.layers) {
+    if (!layer.group) blocks.push([layer]);
+    else if (byGroup.has(layer.group)) byGroup.get(layer.group).push(layer);
+    else { const block = [layer]; byGroup.set(layer.group, block); blocks.push(block); }
+  }
+  return blocks;
+}
+// st.layers は写真ごとの保存先と同じ配列なので、入れ替えずに中身を並べ直す
+function arrange(blocks = layerBlocks()) { st.layers.splice(0, st.layers.length, ...blocks.flat()); }
+// delta = -1 で上へ、+1 で下へ。グループの中のレイヤーはグループ内で、それ以外はかたまりごと動く
+function moveTarget(layer, delta, wholeGroup = false) {
+  const blocks = layerBlocks();
+  const block = blocks.find((b) => b.includes(layer));
+  const inside = !!layer.group && !wholeGroup;
+  const list = inside ? block : blocks;
+  const from = list.indexOf(inside ? layer : block), to = from + delta;
+  return to < 0 || to >= list.length ? null : { blocks, list, from, to };
+}
+function moveLayer(layer, delta, wholeGroup = false) {
+  const m = moveTarget(layer, delta, wholeGroup); if (!m) return;
+  m.list.splice(m.to, 0, ...m.list.splice(m.from, 1));
+  arrange(m.blocks); commitLayers();
+}
+
+// ----- 選択 -----
+// selectedLayer はスライダーと範囲の編集の対象（null は写真全体）。selection は複数選択
+function setTarget(layer) {
+  if (st.selectedLayer === layer) return;
+  saveRt();
+  st.selectedLayer = layer; st.rt = layer ? layer.rt : st.baseRt;
+  st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
+  $("#rtNotes").textContent = "";
+  syncPanel();
+}
+function selectLayer(layer) {
+  setAiPicking(false);
+  setTarget(layer);
+  st.selection = new Set(layer ? [layer] : []);
+  syncLayers(); render();
+}
+// 一覧の行を作り直さずに選択だけ変える（作り直すと、ダブルクリックでの名前の変更が効かない）
+function clickLayer(layer, e) {
+  if (e.shiftKey && st.selectedLayer) {
+    const a = st.layers.indexOf(st.selectedLayer), b = st.layers.indexOf(layer);
+    st.layers.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((l) => st.selection.add(l));
+  } else if (e.ctrlKey || e.metaKey) {
+    if (st.selection.has(layer)) {
+      st.selection.delete(layer);
+      if (st.selectedLayer === layer) setTarget([...st.selection].pop() ?? null);
+    } else { st.selection.add(layer); setTarget(layer); }
+  } else return selectLayer(layer);
+  setAiPicking(false); syncLayers(); render();
+}
+function selectGroup(group) {
+  const members = membersOf(group);
+  setAiPicking(false);
+  if (!members.includes(st.selectedLayer)) setTarget(members[0]);
+  st.selection = new Set(members); syncLayers(); render();
+}
+
+// ----- 一覧の表示 -----
+function makeThumbBase(img) {
+  const c = document.createElement("canvas"); c.width = 92; c.height = 60;
+  const s = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight);
+  const w = img.naturalWidth * s, h = img.naturalHeight * s;
+  c.getContext("2d").drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+  return c;
+}
+// 写真を暗くした上に、範囲の部分だけを明るく出す
+function drawThumb(canvas, layer) {
+  const ctx = canvas.getContext("2d"), W = canvas.width, H = canvas.height, base = st.thumbBase;
+  ctx.clearRect(0, 0, W, H);
+  if (!base) return;
+  ctx.drawImage(base, 0, 0);
+  if (!layer) return;
+  ctx.fillStyle = "rgba(15, 11, 34, .76)"; ctx.fillRect(0, 0, W, H);
+  const cut = document.createElement("canvas"); cut.width = W; cut.height = H;
+  const c = cut.getContext("2d"), s = Math.max(W / layer.mask.width, H / layer.mask.height);
+  const w = layer.mask.width * s, h = layer.mask.height * s;
+  c.drawImage(layer.mask, (W - w) / 2, (H - h) / 2, w, h);
+  c.globalCompositeOperation = "source-in"; c.drawImage(base, 0, 0);
+  ctx.drawImage(cut, 0, 0);
+}
+const changedCount = (rt) => Retouch.ITEMS.filter(([id, , , , def]) => id !== "bgStart" && rt[id] !== def).length;
+function layerRow({ key, name, thumbOf, folder }) {
+  const row = el("div", "lr");
+  const main = el("button", "lr-main"); main.type = "button"; main.dataset.focus = key;
+  let thumb;
+  if (folder) { thumb = el("span", "lr-folder"); thumb.innerHTML = icon("folder"); }
+  else {
+    thumb = el("canvas", "lr-thumb"); thumb.width = 92; thumb.height = 60; thumb.setAttribute("aria-hidden", "true");
+    drawThumb(thumb, thumbOf);
+  }
+  const text = el("span", "lr-text");
+  text.append(el("span", "lr-name", name), el("span", "lr-sub"));
+  main.append(thumb, text); row.append(main);
+  return { row, main, thumb };
+}
+function menuButton(row, name, key, items) {
+  const more = iconButton("more", "lr-more", `${name}のメニュー`, key);
+  more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false");
+  more.onclick = () => openMenu(more, items());
+  row.oncontextmenu = (e) => { e.preventDefault(); openMenu(more, items(), [e.clientX, e.clientY]); };
+  return more;
+}
+// 一覧を作り直す（レイヤーの増減や並び・名前・表示が変わったとき）。選択だけの変化は syncLayers
+function renderLayers() {
+  const list = $("#layerList");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
+  const scroll = list.scrollTop;
+  list.textContent = "";
+  // 描き直すと pointerleave が来ないので、縮小画像に重ねたときの範囲の表示はここで消す
+  st.hoverLayer = null; updateMaskPreview();
+
+  const base = layerRow({ key: "base", name: "写真全体", thumbOf: null });
+  base.row.dataset.uid = "0";
+  base.main.onclick = () => selectLayer(null);
+  list.append(base.row);
+
+  for (const block of layerBlocks()) {
+    const group = block[0].group;
+    if (group) list.append(groupRow(group, block));
+    if (group && st.collapsed.has(group)) continue;
+    for (const layer of block) list.append(itemRow(layer));
+  }
+  if (!st.layers.length) {
+    list.append(el("div", "layer-empty", st.img
+      ? "人物などを分けて調整したいときは、レイヤーを追加します。"
+      : st.idx >= 0 ? "写真を読み込んでいます。" : "写真を開くと、レイヤーを追加できます。"));
+  }
+  list.scrollTop = scroll;
+  syncLayers();
+  if (focused) focusKey(focused);
+}
+function itemRow(layer) {
+  const { row, main, thumb } = layerRow({ key: `l${layer.uid}`, name: layer.name, thumbOf: layer });
+  row.dataset.uid = layer.uid;
+  row.classList.toggle("child", !!layer.group);
+  main.title = `${layer.name}（ダブルクリックで名前を変更）`;
+  main.onclick = (e) => clickLayer(layer, e);
+  main.ondblclick = (e) => { if (!e.ctrlKey && !e.shiftKey) startRename(layer); };
+  thumb.onpointerenter = () => { st.hoverLayer = layer; updateMaskPreview(); };
+  thumb.onpointerleave = () => { st.hoverLayer = null; updateMaskPreview(); };
+  const eye = iconButton(layer.visible ? "eye" : "eyeOff", "lr-eye", `${layer.name}を${layer.visible ? "非表示" : "表示"}にする`, `e${layer.uid}`);
+  eye.onclick = () => { layer.visible = !layer.visible; commitLayers(); };
+  row.append(eye, menuButton(row, layer.name, `m${layer.uid}`, () => layerMenu(layer)));
+  return row;
+}
+function groupRow(group, members) {
+  const key = `g${members[0].uid}`, open = !st.collapsed.has(group), shown = members.some((l) => l.visible);
+  const { row, main } = layerRow({ key, name: group, folder: true });
+  row.dataset.group = group;
+  row.classList.toggle("off", !shown);
+  row.querySelector(".lr-sub").textContent = `${members.length}件のグループ`;
+  const chevron = iconButton("chevron", "lr-chevron", `${group}を${open ? "閉じる" : "開く"}`, "c" + key);
+  chevron.setAttribute("aria-expanded", String(open));
+  chevron.onclick = () => { if (open) st.collapsed.add(group); else st.collapsed.delete(group); renderLayers(); };
+  row.prepend(chevron);
+  main.title = "クリックでまとめて選択（ダブルクリックで名前を変更）";
+  main.onclick = () => selectGroup(group);
+  main.ondblclick = () => startRenameGroup(group);
+  const eye = iconButton(shown ? "eye" : "eyeOff", "lr-eye", `${group}をまとめて${shown ? "非表示" : "表示"}にする`, "e" + key);
+  eye.onclick = () => { members.forEach((l) => { l.visible = !shown; }); commitLayers(); };
+  row.append(eye, menuButton(row, group, "m" + key, () => groupMenu(group)));
+  return row;
+}
+// 選択・調整値・使える操作を、今の一覧に反映する
+function syncLayers() {
+  for (const row of $("#layerList").querySelectorAll(".lr[data-uid]")) {
+    const layer = st.layers.find((l) => String(l.uid) === row.dataset.uid) ?? null;
+    const primary = layer === st.selectedLayer, selected = !!layer && st.selection.has(layer);
+    row.classList.toggle("primary", primary);
+    row.classList.toggle("sel", selected);
+    row.classList.toggle("off", !!layer && !layer.visible);
+    row.querySelector(".lr-main")?.setAttribute("aria-pressed", String(primary || selected));
+    const sub = row.querySelector(".lr-sub");
+    if (!sub) continue;  // 名前を変更中
+    const n = changedCount(layer ? layer.rt : st.baseRt ?? Retouch.defaults()), off = !!layer && !layer.visible;
+    sub.textContent = (off ? "非表示 · " : "") + (n ? `調整 ${n}項目` : "調整なし");
+    sub.classList.toggle("on", !off && n > 0);
+  }
+  $("#layerCount").textContent = st.layers.length;
+  $("#layerCount").hidden = !st.layers.length;
+  const many = st.selection.size > 1;
+  $("#layerBulk").hidden = !many;
+  $("#layerNote").hidden = many || st.layers.length < 2;
+  if (many) {
+    $("#bulkCount").textContent = `${st.selection.size}件選択`;
+    const why = mergeBlocker(selectedList());
+    $("#layerMerge").disabled = !!why;
+    $("#layerMerge").title = why || "選択したレイヤーを 1 つにまとめます";
+  }
+  const name = st.selectedLayer ? st.selectedLayer.name : "写真全体";
+  $("#targetName").textContent = name;
+  $("#targetName").title = st.selectedLayer ? `「${name}」の範囲だけに調整がかかります` : "写真全体に調整がかかります";
+  $("#aiSelect").disabled = !st.img || !st.inv || st.segmenting;
+  $("#layerAdd").disabled = !st.img;
+  syncMaskUI();
+}
+function commitLayers() { saveRt(); renderLayers(); render(); }
+
+// ----- 名前の変更 -----
+function inlineRename(row, current, apply) {
+  const main = row?.querySelector(".lr-main"); if (!main) return;
+  const input = el("input", "field lr-rename"); input.value = current; input.maxLength = 40;
+  input.setAttribute("aria-label", "新しい名前");
+  const box = el("div", "lr-edit");
+  box.append(main.firstElementChild, input);
+  main.replaceWith(box);
+  let done = false;
+  const finish = (save, refocus) => {
+    if (done || !input.isConnected) return;
+    done = true;
+    const value = input.value.trim();
+    if (save && value && value !== current) apply(value);
+    renderLayers();
+    if (refocus) focusKey(main.dataset.focus);
+  };
+  input.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.isComposing) return;  // 日本語入力の変換を確定する Enter では閉じない
+    if (e.key === "Enter") { e.preventDefault(); finish(true, true); }
+    if (e.key === "Escape") { e.preventDefault(); finish(false, true); }
+  };
+  input.onblur = () => finish(true, false);
+  input.focus(); input.select();
+}
+function startRename(layer) {
+  inlineRename(rowOf(layer), layer.name, (name) => { layer.name = name; saveRt(); });
+}
+function startRenameGroup(group) {
+  inlineRename(groupRowOf(group), group, (name) => {
+    if (membersOf(name).length) return toast("同じ名前のグループがあります", true);
+    membersOf(group).forEach((l) => { l.group = name; });
+    if (st.collapsed.delete(group)) st.collapsed.add(name);
+    saveRt();
+  });
+}
+
+// ----- 追加・削除・グループ・結合 -----
+function addLayer(layer) {
+  st.layers.push(layer); saveRt(); selectLayer(layer); renderLayers();
+  rowOf(layer)?.scrollIntoView({ block: "nearest" });
+}
+function addPaintLayer() {
+  if (!st.img) return;
+  addLayer(newLayer(nextName("手塗り")));
+  setTool("paint");
+}
+function invertLayer(src) {
+  const layer = newLayer(`${src.name}の反転`), c = layer.mask.getContext("2d");
+  c.fillStyle = "white"; c.fillRect(0, 0, layer.mask.width, layer.mask.height);
+  c.globalCompositeOperation = "destination-out"; c.drawImage(src.mask, 0, 0);
+  c.globalCompositeOperation = "source-over";
+  uploadMask(layer); addLayer(layer);
+  st.showMask = true; syncMaskUI(); updateMaskPreview();
+}
+function deleteLayers(layers) {
+  if (!layers.length) return;
+  const photo = st.photos[st.idx], all = st.layers;
+  const removed = layers.map((layer) => ({ layer, at: all.indexOf(layer) })).sort((a, b) => a.at - b.at);
+  if (layers.includes(st.selectedLayer)) selectLayer(null);
+  for (const { layer } of removed) { all.splice(all.indexOf(layer), 1); st.selection.delete(layer); freeMask(layer); }
+  commitLayers();
+  const label = removed.length > 1 ? `${removed.length}件のレイヤーを削除しました` : `「${removed[0].layer.name}」を削除しました`;
+  toast(label, false, { label: "元に戻す", run: () => {
+    if (st.exporting) return;
+    for (const { layer, at } of removed) { uploadMask(layer); all.splice(Math.min(at, all.length), 0, layer); }
+    // 別の写真に移っていても配列は同じなので、その写真を開き直すと戻っている
+    st.layerByPhoto.set(photo.id, all);
+    if (st.layers === all) { arrange(); commitLayers(); }
+  } });
+}
+function groupSelected() {
+  const layers = selectedList(); if (layers.length < 2) return;
+  let n = 1; while (membersOf(`グループ ${n}`).length) n++;
+  const name = `グループ ${n}`;
+  layers.forEach((l) => { l.group = name; });
+  st.collapsed.delete(name);
+  arrange(); commitLayers(); startRenameGroup(name);
+}
+function ungroup(layers) { layers.forEach((l) => { l.group = ""; }); arrange(); commitLayers(); }
+// 結合すると見た目が変わる組み合わせは、理由を返して結合させない（重なりは実行時に調べる）
+function mergeBlocker(layers) {
+  if (layers.length < 2) return "2つ以上のレイヤーを選んでください";
+  const [first] = layers;
+  if (layers.some((l) => JSON.stringify(l.rt) !== JSON.stringify(first.rt) || l.visible !== first.visible)) return "調整値と表示状態が同じレイヤーだけ結合できます";
+  const at = layers.map((l) => st.layers.indexOf(l));
+  if (at[at.length - 1] - at[0] + 1 !== layers.length) return "一覧で隣り合うレイヤーだけ結合できます";
+  return "";
+}
+function mergeSelected() {
+  const layers = selectedList(), why = mergeBlocker(layers);
+  if (why) return toast(why, true);
+  const [first, ...rest] = layers, { width, height } = first.mask;
+  const alpha = (l) => l.mask.getContext("2d").getImageData(0, 0, width, height).data;
+  const combined = alpha(first);
+  for (const l of rest) {
+    const data = alpha(l);
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] && combined[i]) return toast("範囲が重なっているレイヤーは結合できません", true);
+      combined[i] = Math.max(combined[i], data[i]);
+    }
+  }
+  const ctx = first.mask.getContext("2d");
+  for (const l of rest) { ctx.drawImage(l.mask, 0, 0); st.layers.splice(st.layers.indexOf(l), 1); freeMask(l); }
+  uploadMask(first); selectLayer(first); commitLayers();
+}
+
+// ----- メニュー -----
+let menu = null;
+function closeMenu(refocus = false) {
+  if (!menu) return;
+  const { box, anchor } = menu; menu = null;
+  box.remove(); anchor.setAttribute("aria-expanded", "false");
+  if (refocus && anchor.isConnected) anchor.focus();
+}
+function openMenu(anchor, items, point) {
+  closeMenu();
+  const box = el("div", "menu"); box.setAttribute("role", "menu");
+  for (const item of items) {
+    if (!item) { box.append(el("hr")); continue; }
+    const b = el("button", item.danger ? "danger" : "", item.label); b.type = "button"; b.setAttribute("role", "menuitem");
+    b.disabled = !!item.disabled;
+    b.onclick = () => { closeMenu(true); item.run(); };
+    box.append(b);
+  }
+  document.body.append(box);
+  const a = anchor.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+  const x = point ? point[0] : a.right - w;
+  let y = point ? point[1] : a.bottom + 4;
+  if (y + h > innerHeight - 8) y = (point ? point[1] : a.top - 4) - h;
+  box.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
+  box.style.top = Math.max(8, y) + "px";
+  box.onkeydown = (e) => {
+    const buttons = [...box.querySelectorAll("button:not(:disabled)")], i = buttons.indexOf(document.activeElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); buttons[(i + (e.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length].focus();
+    } else if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); closeMenu(true); }
+    e.stopPropagation();
+  };
+  anchor.setAttribute("aria-expanded", "true");
+  menu = { box, anchor };
+  box.querySelector("button:not(:disabled)")?.focus();
+}
+window.addEventListener("pointerdown", (e) => { if (menu && !menu.box.contains(e.target)) closeMenu(); }, true);
+window.addEventListener("resize", () => closeMenu());
+window.addEventListener("blur", () => closeMenu());
+$("#layerList").addEventListener("scroll", () => closeMenu());
+function layerMenu(layer) {
+  if (st.selection.size > 1 && st.selection.has(layer)) {
+    const layers = selectedList();
+    return [
+      { label: "グループ化", run: groupSelected },
+      { label: "結合", run: mergeSelected, disabled: !!mergeBlocker(layers) },
+      ...(layers.some((l) => l.group) ? [{ label: "グループから外す", run: () => ungroup(layers) }] : []),
+      null,
+      { label: `${layers.length}件を削除`, danger: true, run: () => deleteLayers(layers) },
+    ];
+  }
+  return [
+    { label: "名前を変更", run: () => startRename(layer) },
+    { label: "反転して追加", run: () => invertLayer(layer) },
+    ...(st.selectedLayer && st.selectedLayer !== layer
+      ? [{ label: "選択中のレイヤーと複数選択", run: () => clickLayer(layer, { ctrlKey: true }) }] : []),
+    null,
+    { label: "上へ移動", disabled: !moveTarget(layer, -1), run: () => moveLayer(layer, -1) },
+    { label: "下へ移動", disabled: !moveTarget(layer, 1), run: () => moveLayer(layer, 1) },
+    ...(layer.group ? [{ label: "グループから外す", run: () => ungroup([layer]) }] : []),
+    null,
+    { label: "削除", danger: true, run: () => deleteLayers([layer]) },
+  ];
+}
+function groupMenu(group) {
+  const members = membersOf(group), first = members[0];
+  return [
+    { label: "名前を変更", run: () => startRenameGroup(group) },
+    { label: "上へ移動", disabled: !moveTarget(first, -1, true), run: () => moveLayer(first, -1, true) },
+    { label: "下へ移動", disabled: !moveTarget(first, 1, true), run: () => moveLayer(first, 1, true) },
+    { label: "グループ解除", run: () => ungroup(members) },
+    null,
+    { label: "グループごと削除", danger: true, run: () => deleteLayers(members) },
+  ];
+}
+// 一覧にフォーカスがあるときの ↑↓ は、写真ではなくレイヤーを移る
+$("#layerList").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".lr");
+  if (!row || e.target.matches("input") || st.exporting) return;
+  const layer = st.layers.find((l) => String(l.uid) === row.dataset.uid), group = row.dataset.group;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const rows = [...$("#layerList").querySelectorAll(".lr-main")];
+    const next = rows[rows.indexOf(row.querySelector(".lr-main")) + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) { next.focus(); next.click(); }
+  } else if (e.key === "F2" && layer) startRename(layer);
+  else if (e.key === "F2" && group) startRenameGroup(group);
+  else if (e.key === "Delete" && layer) deleteLayers(st.selection.has(layer) ? selectedList() : [layer]);
+  else return;
+  e.preventDefault(); e.stopPropagation();
+});
+
+// ----- 範囲の表示と編集 -----
+const stroke = { on: false, last: null };
+const paintTool = () => st.mode === "edit" && !!st.selectedLayer && st.tool !== "adjust";
+// 下の操作バー・カーソル・案内を、今のモードと対象に合わせる
+function syncMaskUI() {
+  const editing = st.mode === "edit", masking = editing && !!st.selectedLayer, using = paintTool();
+  $("#focusControls").hidden = masking || !!st.cropping;
+  $("#maskControls").hidden = !masking || !!st.cropping;
+  $("#cropControls").hidden = !st.cropping;
+  for (const b of $("#maskControls").querySelectorAll("[data-tool]")) {
+    const on = b.dataset.tool === st.tool;
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on));
+  }
+  $("#brushSize").disabled = !using;
+  $("#showMask").checked = using || st.showMask;
+  $("#showMask").disabled = using;  // ブラシを使う間は、範囲を常に表示する
+  const spans = (texts) => texts.map((t) => el("span", "", t));
+  $("#maskHint").replaceChildren(...spans(using
+    ? [st.tool === "paint" ? "ドラッグで範囲を足します" : "ドラッグで範囲を削ります", "[ ] で太さを変更", "Esc で調整に戻る"]
+    : ["クリックでピント位置を指定", "右のスライダーは、この範囲だけにかかります", "B で塗る / E で消す"]));
+  $("#hint").replaceChildren(...spans(["クリックでピント位置を指定", "↑↓ で写真を切り替え", "スペース長押しで元の写真"]));
+  cv.classList.toggle("tool-paint", using);
+  placeRing(); placeMark();
+}
+function setTool(tool) {
+  const layer = st.selectedLayer; if (!layer) return;
+  setAiPicking(false);
+  st.tool = tool;
+  if (tool === "adjust") st.showMask = false;
+  else {
+    if (narrow()) closeDrawers();
+    if (!layer.visible) { layer.visible = true; renderLayers(); }  // 隠したまま塗ると、結果が分からない
+  }
+  syncMaskUI(); render();
+}
+// スライダーで調整し始めたら、仕上がりが見えるように範囲の色を消す
+function showResult() {
+  if (st.tool === "adjust" && !st.showMask) return;
+  st.tool = "adjust"; st.showMask = false; syncMaskUI(); updateMaskPreview();
+}
+function updateMaskPreview() {
+  const overlay = $("#maskPreview");
+  const layer = st.hoverLayer ?? (paintTool() || st.showMask ? st.selectedLayer : null);
+  overlay.hidden = !layer || !st.img || st.mode !== "edit" || st.compare || !!st.cropping;
+  if (overlay.hidden) return;
+  overlay.width = layer.mask.width; overlay.height = layer.mask.height;
+  for (const key of ["left", "top", "width", "height", "clipPath"]) overlay.style[key] = cv.style[key];
+  const ctx = overlay.getContext("2d"); ctx.drawImage(layer.mask, 0, 0);
+  ctx.globalCompositeOperation = "source-in"; ctx.fillStyle = "#8f5cff"; ctx.fillRect(0, 0, overlay.width, overlay.height); ctx.globalCompositeOperation = "source-over";
+}
+let ringAt = null;
+function placeRing() {
+  const ring = $("#brushRing");
+  ring.hidden = !paintTool() || !ringAt;
+  if (ring.hidden) return;
+  const sr = stage.getBoundingClientRect(), d = +$("#brushSize").value;
+  ring.classList.toggle("erase", st.tool === "erase");
+  ring.style.width = ring.style.height = d + "px";
+  ring.style.transform = `translate(${ringAt[0] - sr.left - d / 2}px, ${ringAt[1] - sr.top - d / 2}px)`;
+}
+function setBrushSize(v) {
+  const input = $("#brushSize");
+  input.value = v; fillRange(input); $("#brushOut").textContent = input.value; placeRing();
+}
+function paint(e) {
+  const layer = st.selectedLayer; if (!layer) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * layer.mask.width, y = (e.clientY - r.top) / r.height * layer.mask.height;
+  const c = layer.mask.getContext("2d");
+  c.globalCompositeOperation = st.tool === "erase" ? "destination-out" : "source-over";
+  c.strokeStyle = "white"; c.lineWidth = +$("#brushSize").value * layer.mask.width / r.width; c.lineCap = "round"; c.lineJoin = "round";
+  c.beginPath(); c.moveTo(...(stroke.last ?? [x, y])); c.lineTo(x + .01, y); c.stroke();
+  c.globalCompositeOperation = "source-over";
+  stroke.last = [x, y]; uploadMask(layer); saveRt(); render();
+}
+cv.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !paintTool()) return;
+  stroke.on = true; stroke.last = null; cv.setPointerCapture(e.pointerId); paint(e); e.preventDefault();
+});
+cv.addEventListener("pointermove", (e) => { ringAt = [e.clientX, e.clientY]; placeRing(); if (stroke.on) paint(e); });
+cv.addEventListener("pointerleave", () => { ringAt = null; placeRing(); });
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) cv.addEventListener(type, () => {
+  if (!stroke.on) return;
+  stroke.on = false; stroke.last = null;
+  const layer = st.selectedLayer, thumb = layer && rowOf(layer)?.querySelector(".lr-thumb");
+  if (thumb) drawThumb(thumb, layer);
+});
+
+// ----- 描画 -----
+function drawLayers(src, fb, vp, opts) {
+  const layers = st.compare || (opts.depth ?? $("#showDepth").checked) ? [] : st.layers.filter(l => l.visible && !Retouch.isNeutral(l.rt));
+  if (!layers.length) { pass2(src, fb, vp, opts); return; }
+  const a = cached("layersA", src.w, src.h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+  const b = cached("layersB", src.w, src.h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+  pass2(src, a.fb, vp, opts);
+  let current = a;
+  layers.forEach((layer, i) => {
+    const last = i === layers.length - 1, next = current === a ? b : a;
+    pass2(current, last ? fb : next.fb, vp, opts, layer); current = next;
+  });
+}
+
+// ----- AI で選択 -----
+// 囲んでいる途中の線。path は画面上の位置（表示する線）で、写真の外へもそのまま描く
+let lasso = null;
+function clearLasso() { lasso = null; $("#lasso polyline").setAttribute("points", ""); }
+function lassoAdd(e) {
+  const last = lasso.at(-1);
+  if (last && Math.hypot(e.clientX - last[0], e.clientY - last[1]) < 3) return;
+  lasso.push([e.clientX, e.clientY]);
+  $("#lasso polyline").setAttribute("points", lasso.map((p) => p.join(",")).join(" "));
+}
+function lassoFinish() {
+  // 送る点は写真の中の位置（0〜1）。写真の外を通った所は、写真の端に寄せる
+  const r = cv.getBoundingClientRect(), clamp = (v) => Math.max(0, Math.min(1, v));
+  const points = lasso.map(([x, y]) => [clamp((x - r.left) / r.width), clamp((y - r.top) / r.height)]);
+  const span = (i, length) => (Math.max(...points.map((p) => p[i])) - Math.min(...points.map((p) => p[i]))) * length;
+  if (points.length < 3 || span(0, r.width) < 12 || span(1, r.height) < 12) {
+    clearLasso(); return toast("被写体をドラッグで大きめに囲んでください", true);
+  }
+  const step = Math.ceil(points.length / 2000);  // サーバーが受け取れる点の数に合わせて間引く
+  aiSegment(points.filter((_, i) => i % step === 0));
+}
+// 囲みとトリミングのドラッグ。写真の外の余白から始められるように、写真ではなく画面中央全体で受ける
+let swallowClick = false, cropDrag = null;
+mainArea.addEventListener("pointerdown", (e) => {
+  swallowClick = st.aiPicking || !!st.cropping;  // この操作の後に届く click で、ピント位置を動かさない
+  if (e.button !== 0 || !swallowClick || e.target.closest(".topbar, .composer, #pickBar, #busy")) return;
+  if (st.cropping) cropStart(e);
+  else if (st.inv) { lasso = []; lassoAdd(e); }
+  else return;
+  mainArea.setPointerCapture(e.pointerId); e.preventDefault();
+});
+mainArea.addEventListener("pointermove", (e) => { if (lasso) lassoAdd(e); else if (cropDrag) cropMove(e); });
+mainArea.addEventListener("pointerup", (e) => { cropDrag = null; if (lasso) { lassoAdd(e); lassoFinish(); } });
+for (const type of ["pointercancel", "lostpointercapture"]) mainArea.addEventListener(type, () => { cropDrag = null; if (lasso) clearLasso(); });
+function syncSelecting() { mainArea.classList.toggle("selecting", st.aiPicking || !!st.cropping); }
+function setAiPicking(on) {
+  if (on) endCrop(false);
+  const changed = st.aiPicking !== on;
+  st.aiPicking = on;
+  $("#aiSelect").setAttribute("aria-pressed", String(on));
+  $("#pickBar").hidden = !on;
+  clearLasso();
+  if (on) { st.tool = "adjust"; st.showMask = false; }
+  syncSelecting(); syncMaskUI();
+  if (changed) layout();  // 囲みやすいように、選ぶ間は写真のまわりに余白を作る
+  updateMaskPreview();
+}
+
+// ---------- トリミング ----------
+// st.crop は適用済みの範囲（写真の画素で {x, y, w, h}、null は全体）。元の写真と座標は変えず、見せる範囲と保存する範囲だけを切り抜く。
+// st.cropping は編集中の範囲。編集中は写真全体を表示して、枠を重ねる
+const fullRect = () => ({ x: 0, y: 0, w: st.w, h: st.h });
+const viewRect = () => (st.cropping ? null : st.crop) ?? fullRect();
+const cropRatio = () => Crop.parseRatio($("#cropRatio").value, st.w, st.h);
+function placeCropBox() {
+  const box = $("#cropBox");
+  box.hidden = !st.cropping || !st.img;
+  if (box.hidden) return;
+  const cr = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect(), r = st.cropping.rect;
+  box.style.left = (cr.left - sr.left + r.x / st.w * cr.width) + "px";
+  box.style.top = (cr.top - sr.top + r.y / st.h * cr.height) + "px";
+  box.style.width = (r.w / st.w * cr.width) + "px";
+  box.style.height = (r.h / st.h * cr.height) + "px";
+  const size = Crop.round(r, st.w, st.h);
+  $("#cropSize").textContent = `${size.w} × ${size.h} px`;
+}
+function setCropRect(rect) { st.cropping.rect = rect; placeCropBox(); }
+// ポインタの位置を写真の画素で返す（写真の外は端に寄せない。寄せるのは Crop の側）
+function photoPoint(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * st.w, y: (e.clientY - r.top) / r.height * st.h };
+}
+function cropStart(e) {
+  const handle = e.target.closest("#cropBox [data-h]")?.dataset.h;
+  const type = handle ? "resize" : e.target.closest("#cropBox") ? "move" : "new";
+  cropDrag = { type, handle, from: photoPoint(e), client: [e.clientX, e.clientY], rect: { ...st.cropping.rect }, started: type !== "new" };
+  document.activeElement?.blur();
+}
+function cropMove(e) {
+  const d = cropDrag, p = photoPoint(e), ratio = cropRatio();
+  if (!d.started) {
+    // 枠の外のただのクリックや、写真の外だけを動くドラッグでは、今の枠を消さない
+    const inX = (v) => Math.max(0, Math.min(st.w, v)), inY = (v) => Math.max(0, Math.min(st.h, v));
+    if (Math.hypot(e.clientX - d.client[0], e.clientY - d.client[1]) < 4 || inX(p.x) === inX(d.from.x) || inY(p.y) === inY(d.from.y)) return;
+    d.started = true;
+  }
+  if (d.type === "move") setCropRect(Crop.move(d.rect, p.x - d.from.x, p.y - d.from.y, st.w, st.h));
+  else if (d.type === "resize") setCropRect(Crop.resize(d.rect, d.handle, p, ratio, st.w, st.h));
+  else setCropRect(Crop.drag(d.from, p, ratio, st.w, st.h));
+}
+function startCrop() {
+  if (!st.img || st.exporting || st.cropping) return;
+  setAiPicking(false); setCompare(false); closeDrawers(); closeMenu();
+  st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
+  $("#cropRatio").value = "free";
+  st.cropping = { rect: { ...(st.crop ?? fullRect()) } };
+  document.activeElement?.blur();  // 「トリミング」ボタンにフォーカスが残ると、Enter が適用ではなくボタンの押し直しになる
+  syncCrop();
+}
+function endCrop(apply) {
+  if (!st.cropping) return;
+  if (apply) {
+    const rect = Crop.round(st.cropping.rect, st.w, st.h), p = st.photos[st.idx];
+    st.crop = Crop.isFull(rect, st.w, st.h) ? null : rect;
+    if (p) { if (st.crop) st.cropByPhoto.set(p.id, st.crop); else st.cropByPhoto.delete(p.id); }
+  }
+  st.cropping = null; cropDrag = null;
+  syncCrop(); updateStatus();
+}
+function syncCrop() {
+  const on = !!st.cropping;
+  $("#cropBtn").setAttribute("aria-pressed", String(on));
+  rtPanel.inert = on;  // 枠を決めている間は、レイヤーやレタッチを触らない
+  syncSelecting(); syncMaskUI(); layout(); updateMaskPreview();
+}
+$("#cropBtn").onclick = () => { if (st.cropping) endCrop(false); else startCrop(); };
+$("#cropApply").onclick = () => endCrop(true);
+$("#cropCancel").onclick = () => endCrop(false);
+$("#cropReset").onclick = () => { if (!st.cropping) return; $("#cropRatio").value = "free"; setCropRect(fullRect()); };
+$("#cropRatio").onchange = () => { const ratio = cropRatio(); if (st.cropping && ratio) setCropRect(Crop.fit(ratio, st.cropping.rect, st.w, st.h)); };
+// トリミングのキー操作。処理したら true。写真の切り替えなどは、枠を決め終わるまで止める
+function cropKey(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  const typing = e.target.matches("input:not([type=range]):not([type=checkbox]), textarea, select");
+  if (!st.cropping) {
+    if (e.key.toLowerCase() !== "c" || typing || !st.img) return false;
+    startCrop(); return true;
+  }
+  if (e.key === "Escape" || (e.key.toLowerCase() === "c" && !typing)) { endCrop(false); return true; }
+  if (e.key === "Enter" && !e.target.closest("button")) { endCrop(true); return true; }
+  return (e.key === " " || e.key.startsWith("Arrow")) && !e.target.closest("button, select, input");
+}
+async function aiSegment(points) {
+  const token = st.token, id = st.photos[st.idx].id;
+  st.segmenting = true; setAiPicking(false); syncLayers();
+  busy("AIで領域を選択中（初回はモデルをダウンロード）");
+  try {
+    const response = await fetch("/api/segment", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, model: st.model, points }) });
+    if (!response.ok) { const data = await response.json(); throw new Error(data.error || "選択できませんでした"); }
+    const bitmap = await createImageBitmap(await response.blob());
+    if (token !== st.token) { bitmap.close(); return; }
+    const layer = newLayer(nextName("被写体"));
+    layer.mask.getContext("2d").drawImage(bitmap, 0, 0, layer.mask.width, layer.mask.height); bitmap.close(); uploadMask(layer);
+    addLayer(layer);
+    st.showMask = true; syncMaskUI(); render();
+    toast("被写体を選択しました。境界は下の「塗る」「消す」で直せます");
+  } catch (error) { if (token === st.token) toast("AI選択に失敗しました: " + error.message, true); }
+  finally { st.segmenting = false; if (token === st.token) busy(null); syncLayers(); }
+}
+
+$("#aiSelect").onclick = () => {
+  if (!st.img || !st.inv) return toast("写真と深度の読み込みを待ってください", true);
+  setAiPicking(!st.aiPicking);
+  if (st.aiPicking && narrow()) closeDrawers();
+};
+$("#pickCancel").onclick = () => setAiPicking(false);
+$("#layerAdd").onclick = addPaintLayer;
+$("#layerInvert").onclick = () => { if (st.selectedLayer) invertLayer(st.selectedLayer); };
+$("#layerGroup").onclick = groupSelected;
+$("#layerMerge").onclick = mergeSelected;
+$("#layerDelete").onclick = () => deleteLayers(selectedList());
+$("#bulkClear").onclick = () => selectLayer(st.selectedLayer);
+for (const b of $("#maskControls").querySelectorAll("[data-tool]")) b.onclick = () => setTool(b.dataset.tool);
+$("#showMask").onchange = (e) => { st.showMask = e.target.checked; updateMaskPreview(); };
+$("#brushSize").oninput = (e) => setBrushSize(e.target.value);
+
+// エディット中のキー操作。処理したら true
+function layerKey(e) {
+  if (st.cropping || st.mode !== "edit" || e.ctrlKey ||e.metaKey || e.altKey || e.target.matches("input:not([type=range]):not([type=checkbox]), textarea, select")) return false;
+  if (e.key === "Escape") {
+    if (st.aiPicking) setAiPicking(false);
+    else if (paintTool()) setTool("adjust");
+    else if (st.selection.size > 1) selectLayer(st.selectedLayer);
+    else return false;
+    return true;
+  }
+  const tool = { v: "adjust", b: "paint", e: "erase" }[e.key.toLowerCase()];
+  if (tool && st.selectedLayer) { setTool(tool); return true; }
+  if ((e.key === "[" || e.key === "]") && paintTool()) { setBrushSize(+$("#brushSize").value + (e.key === "]" ? 5 : -5)); return true; }
+  return false;
 }
 
 // ---------- レタッチ ----------
 // 写真ごとの値は、アプリを開いている間だけ覚えておく（元の写真ファイルは変えない。保存した画像にだけ反映される）
 function loadRt(p) {
-  st.rt = { ...Retouch.defaults(), ...(st.rtByPhoto.get(p.id) ?? {}) };
+  st.baseRt = { ...Retouch.defaults(), ...(st.rtByPhoto.get(p.id) ?? {}) };
+  st.layers = st.layerByPhoto.get(p.id) ?? [];
+  st.selectedLayer = null; st.rt = st.baseRt;
+  st.selection = new Set(); st.collapsed = new Set(); st.thumbBase = null;
+  st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
+  closeMenu(); endCrop(false); setAiPicking(false);
+  st.crop = st.cropByPhoto.get(p.id) ?? null;
   $("#rtNotes").textContent = "";
-  syncPanel();
+  syncPanel(); renderLayers();
 }
 function saveRt() {
   const p = st.photos[st.idx];
-  if (p) st.rtByPhoto.set(p.id, { ...st.rt });
+  if (st.selectedLayer) st.selectedLayer.rt = st.rt;
+  else { st.baseRt = st.rt; if (p) st.rtByPhoto.set(p.id, { ...st.rt }); }
+  if (p) st.layerByPhoto.set(p.id, st.layers);
 }
 function buildPanel() {
   const body = $("#rtBody");
+  const presets = document.createElement("section");
+  presets.className = "rt-group card";
+  const title = document.createElement("h4"); title.textContent = "仕上がりプリセット";
+  const choices = document.createElement("div"); choices.className = "rt-presets";
+  for (const preset of Retouch.PRESETS) {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "btn-ghost"; button.textContent = preset.name;
+    button.title = "現在のレタッチをこの仕上がりに置き換えます";
+    button.onclick = () => {
+      showResult(); st.rt = Retouch.applyPreset(st.rt, preset); saveRt(); syncPanel(); syncLayers();
+      $("#rtNotes").textContent = ""; render();
+    };
+    choices.appendChild(button);
+  }
+  presets.append(title, choices); body.appendChild(presets);
   for (const g of Retouch.GROUPS) {
-    const h = document.createElement("h3"); h.textContent = g.title; body.appendChild(h);
+    const card = document.createElement("section");
+    card.className = "rt-group card";
+    const h = document.createElement("h4"); h.textContent = g.title; card.appendChild(h);
     for (const [id, name, lo, hi, , tip] of g.items) {
       const row = document.createElement("div");
       row.className = "rt-row"; row.dataset.id = id;
@@ -616,16 +1984,24 @@ function buildPanel() {
       const n = document.createElement("span"); n.className = "n"; n.textContent = name;
       const out = document.createElement("output");
       const inp = document.createElement("input"); inp.type = "range"; inp.min = lo; inp.max = hi; inp.step = 1;
-      inp.oninput = () => { st.rt[id] = +inp.value; saveRt(); syncRow(row, id); render(); };
-      row.ondblclick = () => { st.rt[id] = Retouch.defaults()[id]; saveRt(); syncRow(row, id); render(); };
+      inp.setAttribute("aria-label", name);
+      inp.oninput = () => { showResult(); st.rt[id] = +inp.value; saveRt(); syncRow(row, id); syncLayers(); render(); };
+      row.ondblclick = () => { st.rt[id] = Retouch.defaults()[id]; saveRt(); syncRow(row, id); syncLayers(); render(); };
       row.append(n, out, inp);
-      body.appendChild(row);
+      card.appendChild(row);
     }
+    body.appendChild(card);
   }
+  const foot = document.createElement("div");
+  foot.className = "rt-foot";
+  foot.textContent = "スライダーをダブルクリックすると初期値に戻ります。";
+  body.appendChild(foot);
 }
 function syncRow(row, id) {
   const v = st.rt[id], def = Retouch.defaults()[id];
-  row.querySelector("input").value = v;
+  const inp = row.querySelector("input");
+  inp.value = v;
+  fillRange(inp);
   row.querySelector("output").textContent = v > 0 && def === 0 ? "+" + v : v;
   row.classList.toggle("changed", v !== def);
 }
@@ -643,23 +2019,27 @@ function makeSample(img) {
 }
 function autoRetouch() {
   if (!st.inv || st.focus == null || !st.sample) return;
-  const { w, h, rgba } = st.sample, z = new Float32Array(w * h), [lo, hi] = st.invRange;
+  const { w, h, rgba } = st.sample, z = [], pixels = [], [lo, hi] = st.invRange, area = st.crop ?? fullRect();
   for (let y = 0; y < h; y++) {
     const sy = Math.min(st.h - 1, Math.floor((y + 0.5) * st.h / h));
+    if (sy < area.y || sy >= area.y + area.h) continue;  // 切り抜いて見えない所は、解析に入れない
     for (let x = 0; x < w; x++) {
       const sx = Math.min(st.w - 1, Math.floor((x + 0.5) * st.w / w));
-      z[y * w + x] = Retouch.depthPos(h2f(st.inv[sy * st.w + sx]), st.focus, lo, hi);
+      if (sx < area.x || sx >= area.x + area.w) continue;
+      z.push(Retouch.depthPos(h2f(st.inv[sy * st.w + sx]), st.focus, lo, hi));
+      const i = (y * w + x) * 4; pixels.push(rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]);
     }
   }
-  const { values, notes } = Retouch.suggest({ rgba, z }, st.rt.bgStart);
-  st.rt = values; saveRt(); syncPanel(); render();
+  if (!z.length) return;
+  const { values, notes } = Retouch.suggest({ rgba: Uint8ClampedArray.from(pixels), z: Float32Array.from(z) }, st.rt.bgStart);
+  showResult(); st.rt = values; saveRt(); syncPanel(); syncLayers(); render();
   const box = $("#rtNotes"); box.textContent = "";
   for (const t of notes.length ? notes : ["この写真は大きく直すところがありませんでした"]) {
     const d = document.createElement("div"); d.textContent = "・" + t; box.appendChild(d);
   }
 }
 function resetRetouch() {
-  st.rt = Retouch.defaults(); saveRt(); syncPanel(); $("#rtNotes").textContent = ""; render();
+  st.rt = Retouch.defaults(); saveRt(); syncPanel(); syncLayers(); $("#rtNotes").textContent = ""; render();
 }
 // 押している間だけ、ボケもレタッチも無い元の写真を見せる
 function setCompare(on) {
@@ -672,24 +2052,25 @@ function setCompare(on) {
 // ---------- 保存（フル解像度をタイル描画） ----------
 async function save() {
   const p = st.photos[st.idx]; if (!p || !st.inv || st.exporting) return;
+  if (st.cropping) return toast("トリミングを適用するかキャンセルしてから保存してください", true);
   setCompare(false);
   // 書き出し中は操作できないようにする（途中で値や写真が変わると、タイルごとに違う内容になる）
   st.exporting = true; document.body.inert = true;
   $("#save").disabled = true; busy("フル解像度で書き出し中");
-  let message;
   try {
     const r = await exportPhoto(p);
     const j = await r.json();
-    if (r.ok) st.lastSaved = j.path;
-    message = r.ok ? `保存しました: ${j.path}` : `保存失敗: ${j.error}`;
+    if (r.ok) {
+      st.lastSaved = j.path;
+      toast(`保存しました · ${j.path.split(/[\\/]/).pop()}`);
+    } else toast("保存できませんでした。" + j.error, true);
   } catch (e) {
     console.error(e);
-    message = "保存失敗: " + e.message;
+    toast("保存できませんでした。" + e.message, true);
   } finally {
     st.exporting = false; document.body.inert = false;
     busy(null); $("#save").disabled = false; render();
   }
-  $("#status").textContent = message;
 }
 
 async function exportPhoto(p) {
@@ -706,7 +2087,7 @@ async function exportPhoto(p) {
     pass1(W, H, t1, tiles[i], EXPORT); gl.finish();
     if (i % 16 === 15) { busy(`書き出し中 ${Math.round(i / tiles.length * 90)}%`); await new Promise((r) => setTimeout(r, 0)); }
   }
-  for (const vp of tiles) pass2(t1, t2.fb, vp, EXPORT);
+  for (const vp of tiles) drawLayers(t1, t2.fb, vp, EXPORT);
   console.log(`export render ${((performance.now() - t0) / 1000).toFixed(1)}s`);
   const px = new Uint8Array(W * H * 4);
   gl.bindFramebuffer(gl.FRAMEBUFFER, t2.fb);
@@ -716,7 +2097,9 @@ async function exportPhoto(p) {
   // GL は下から上の行順なので上下反転して ImageData へ
   const out = new ImageData(W, H), row = W * 4;
   for (let y = 0; y < H; y++) out.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
-  const c2 = new OffscreenCanvas(W, H); c2.getContext("2d").putImageData(out, 0, 0);
+  // 全体を描いてから切り抜く（ボケは切り抜く外側の画素も使う）
+  const crop = st.crop ?? fullRect();
+  const c2 = new OffscreenCanvas(crop.w, crop.h); c2.getContext("2d").putImageData(out, -crop.x, -crop.y);
   const blob = await c2.convertToBlob({ type: "image/png" });
   return fetch(`/api/save?id=${encodeURIComponent(p.id)}`, { method: "POST", body: blob });
 }
@@ -724,16 +2107,26 @@ async function exportPhoto(p) {
 // ---------- 一覧 ----------
 function refreshBadges(i) {
   const el = document.querySelectorAll("#list .item")[i]; if (!el) return;
-  el.querySelectorAll(".badge").forEach((b) => b.classList.toggle("on", !!st.photos[i].cached[b.dataset.k]));
+  el.querySelectorAll(".badge").forEach((b) => {
+    const on = !!st.photos[i].cached[b.dataset.k];
+    const m = st.models.find((x) => x.key === b.dataset.k);
+    b.classList.toggle("on", on);
+    b.textContent = (m && st.models.length > 1 ? m.badge : "深度") + (on ? " ✓" : "");
+    b.title = on ? "深度を計算済み" : "深度はこれから計算します";
+  });
 }
 function showEmpty(on) {
-  $("#empty").style.display = on ? "flex" : "none";
   cv.style.display = on ? "none" : "block";
-  $("#hint").style.display = on ? "none" : "block";
+  $("#hint").hidden = on;
+  document.querySelectorAll("#rtBody input").forEach((i) => { i.disabled = on; });
+  $("#hold").disabled = on; $("#rtReset").disabled = on;
   if (on) {
+    endCrop(false); st.crop = null; $("#cropBtn").disabled = true;
     st.token++; st.img = null; st.idx = -1; st.inv = null; st.w = 0; st.sample = null;
+    st.layers = []; st.selectedLayer = null; st.selection = new Set(); st.baseRt = st.rt = Retouch.defaults(); st.thumbBase = null;
+    setAiPicking(false); renderLayers(); syncPanel();
     $("#save").disabled = true; $("#auto").disabled = true; $("#mark").style.display = "none"; busy(null);
-    $("#status").textContent = "";
+    updateStatus();
   }
 }
 const shortPath = (p) => p.length > 34 ? "…" + p.slice(-33) : p;
@@ -742,25 +2135,27 @@ const shortPath = (p) => p.length > 34 ? "…" + p.slice(-33) : p;
 function applyState(j, reloadList = true) {
   st.outDir = j.out_dir;
   setModels(j.models);
-  $("#outDir").textContent = "保存先: " + shortPath(j.out_dir);
+  $("#outDirPath").textContent = shortPath(j.out_dir);
   $("#outDir").title = `保存先: ${j.out_dir}（クリックで変更）`;
   if (!reloadList) return;
   st.photos = j.photos;
   const src = j.source;
-  $("#srcInfo").textContent = src.mode === "folder" ? `📁 ${src.folder}（${j.photos.length}枚）` : (j.photos.length ? `${j.photos.length}枚の写真` : "");
+  $("#srcInfo").textContent = src.mode === "folder" ? `フォルダ · ${j.photos.length}枚` : (j.photos.length ? `${j.photos.length}枚の写真` : "写真が選ばれていません");
   $("#srcInfo").title = src.folder || "";
+  $("#listCount").textContent = j.photos.length;
+  $("#listCount").hidden = !j.photos.length;
   const list = $("#list"); list.innerHTML = "";
   j.photos.forEach((p, i) => {
-    const d = document.createElement("div"); d.className = "item"; d.title = p.path;
+    const d = document.createElement("button"); d.type = "button"; d.className = "item nav-item"; d.title = p.path;
     const img = document.createElement("img");
-    img.loading = "lazy"; img.src = `/api/thumb?id=${encodeURIComponent(p.id)}`;
+    img.loading = "lazy"; img.src = `/api/thumb?id=${encodeURIComponent(p.id)}`; img.alt = "";
+    const name = document.createElement("span"); name.className = "item-name"; name.textContent = p.name;
     const badges = document.createElement("div"); badges.className = "badges";
     for (const m of st.models) {
       const b = document.createElement("span"); b.className = "badge"; b.dataset.k = m.key;
-      b.textContent = st.models.length > 1 ? m.badge : "深度"; b.title = "青は深度を計算済み";
       badges.appendChild(b);
     }
-    d.append(img, badges);
+    d.append(img, name, badges);
     d.onclick = () => select(i);
     list.appendChild(d); refreshBadges(i);
   });
@@ -781,7 +2176,7 @@ function askPaths(msg, def = "") {
   return s ? s.split(/[;\n]/).map((x) => x.trim().replace(/^"|"$/g, "")).filter(Boolean) : [];
 }
 async function guarded(fn) {
-  try { await fn(); } catch (e) { busy(null); $("#status").textContent = "エラー: " + e.message; }
+  try { await fn(); } catch (e) { busy(null); toast("操作できませんでした。" + e.message, true); }
 }
 const pickFiles = () => guarded(async () => {
   const paths = native() ? await native().pick_files() : askPaths("写真のパス（複数はセミコロン区切り）");
@@ -799,7 +2194,7 @@ const pickOut = () => guarded(async () => {
   const p = native() ? await native().pick_folder(st.outDir) : askPaths("保存先フォルダのパス", st.outDir)[0];
   if (!p) return;
   applyState(await post("/api/out-dir", { path: p }), false);
-  $("#status").textContent = `保存先を変更しました: ${st.outDir}`;
+  toast(`保存先を変更しました · ${shortPath(st.outDir)}`);
 });
 // アプリでは app.py がドロップされたパスを調べてここを呼ぶ
 const openDropped = (paths) => guarded(async () => {
@@ -828,24 +2223,59 @@ window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) showDrop(fal
 window.addEventListener("drop", (e) => {
   if (!isFileDrag(e)) return;
   e.preventDefault(); showDrop(false);
-  if (!native()) $("#status").textContent = "ドラッグ&ドロップはアプリ版で使えます（ブラウザでは「写真を開く」から）";
+  if (!native()) toast("ドラッグ&ドロップはアプリ版で使えます。ブラウザでは「写真を開く」から選んでください。");
 });
 async function loadState() {
   applyState(await (await fetch("/api/state")).json());
 }
 
 // ---------- 操作 ----------
-$("#ap").oninput = (e) => { st.aperture = +e.target.value; render(); };
-$("#hi").oninput = (e) => { st.hi = +e.target.value; render(); };
+function setMode(mode) {
+  if (st.mode === mode) return;
+  endCrop(false);
+  closeDrawers();
+  setCompare(false);
+  st.mode = mode;
+  closeMenu(); setAiPicking(false); st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
+  syncMaskUI(); render();
+  document.body.dataset.mode = mode;
+  const editing = mode === "edit";
+  $("#focusMode").classList.toggle("on", !editing);
+  $("#focusMode").setAttribute("aria-pressed", String(!editing));
+  $("#editMode").classList.toggle("on", editing);
+  $("#editMode").setAttribute("aria-pressed", String(editing));
+  rtPanel.hidden = !editing;
+  $("#rtToggle").hidden = !editing;
+  // 深度表示のままではレタッチの仕上がりが見えない。
+  if (editing && $("#showDepth").checked) {
+    $("#showDepth").checked = false;
+    render();
+  }
+  if (editing && window.matchMedia("(max-width: 1060px)").matches) {
+    rtPanel.classList.add("open"); scrim.classList.add("on");
+    $("#rtToggle").setAttribute("aria-expanded", "true");
+  }
+}
+$("#focusMode").onclick = () => setMode("focus");
+$("#editMode").onclick = () => setMode("edit");
+function syncBokeh() {
+  const ap = $("#ap"), hi = $("#hi");
+  fillRange(ap); fillRange(hi);
+  $("#apOut").textContent = ap.value; $("#hiOut").textContent = hi.value;
+}
+$("#ap").oninput = (e) => { st.aperture = +e.target.value; syncBokeh(); render(); };
+$("#hi").oninput = (e) => { st.hi = +e.target.value; syncBokeh(); render(); };
+syncBokeh();
 $("#showDepth").onchange = render;
 $("#save").onclick = save;
 $("#reveal").onclick = () => fetch("/api/reveal" + (st.lastSaved ? `?path=${encodeURIComponent(st.lastSaved)}` : ""), { method: "POST" });
 cv.addEventListener("click", (e) => {
   if (!st.inv) return;
   const r = cv.getBoundingClientRect();
-  setFocusPx(Math.round((e.clientX - r.left) / r.width * st.w), Math.round((e.clientY - r.top) / r.height * st.h));
+  if (st.aiPicking || st.cropping || swallowClick) { swallowClick = false; return; }
+  if (!paintTool()) setFocusPx(Math.round((e.clientX - r.left) / r.width * st.w), Math.round((e.clientY - r.top) / r.height * st.h));
 });
-$("#openFiles").onclick = $("#openFiles2").onclick = pickFiles;
+$("#openFiles").onclick = pickFiles;
 $("#openFolder").onclick = pickFolder;
 $("#outDir").onclick = pickOut;
 $("#auto").onclick = autoRetouch;
@@ -857,14 +2287,19 @@ for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) hold.addEv
 window.addEventListener("blur", () => setCompare(false));
 window.addEventListener("keydown", (e) => {
   if (st.exporting) { e.preventDefault(); return; }
-  if (e.key === "ArrowDown") { e.preventDefault(); select(st.idx + 1); }
-  if (e.key === "ArrowUp") { e.preventDefault(); select(st.idx - 1); }
+  if (cropKey(e)) { e.preventDefault(); return; }
+  if (layerKey(e)) { e.preventDefault(); return; }
+  if (e.key === "Escape") closeDrawers();
+  if (e.key === "ArrowDown" && !e.target.matches("input, select")) { e.preventDefault(); select(st.idx + 1); }
+  if (e.key === "ArrowUp" && !e.target.matches("input, select")) { e.preventDefault(); select(st.idx - 1); }
   if (e.key === "o" && e.ctrlKey) { e.preventDefault(); pickFiles(); }
-  if (e.key === " ") { e.preventDefault(); setCompare(true); }
+  if (e.key === " " && !e.target.closest("button, input, select, textarea, a")) { e.preventDefault(); setCompare(true); }
 });
-window.addEventListener("keyup", (e) => { if (e.key === " ") { e.preventDefault(); setCompare(false); } });
+window.addEventListener("keyup", (e) => { if (e.key === " " && st.compare) { e.preventDefault(); setCompare(false); } });
 buildPanel();
 syncPanel();
+setBrushSize($("#brushSize").value);
+renderLayers();
 loadState();
 </script>
 </body>

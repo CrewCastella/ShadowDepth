@@ -2,7 +2,8 @@
 # install.cmd が GPU を調べて、合った PyTorch を入れる（installer/setup.py）。
 #
 # 利用者に試していない版が入らないように、動作確認した版に固定している。
-huggingface_hub==2.4.0
+huggingface_hub==1.33.0
+transformers==5.8.1
 numpy==2.4.3
 pillow==12.2.0
 pywebview==6.2.1

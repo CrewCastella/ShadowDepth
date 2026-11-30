@@ -232,8 +232,10 @@ class Handler(security.GuardedHandler):
         try:
             if url.path in ("/", "/index.html"):
                 return self._file(APP_DIR / "static" / "index.html", "text/html; charset=utf-8", False)
-            if url.path == "/retouch.js":
-                return self._file(APP_DIR / "static" / "retouch.js", "text/javascript; charset=utf-8", False)
+            if url.path in ("/retouch.js", "/crop.js"):
+                return self._file(APP_DIR / "static" / url.path[1:], "text/javascript; charset=utf-8", False)
+            if url.path == "/favicon.ico":
+                return self._file(APP_DIR / "shadowdepth.ico", "image/x-icon")
             if url.path == "/api/state":
                 return self._json(state())
             if url.path == "/api/thumb":
@@ -274,6 +276,19 @@ class Handler(security.GuardedHandler):
             if url.path == "/api/out-dir":
                 set_out_dir(self._body_json()["path"])
                 return self._json(state())
+            if url.path == "/api/segment":
+                import segmentation
+                body = self._body_json()
+                points = [(float(x), float(y)) for x, y in body["points"]]
+                key = body.get("model") or next(iter(depth.MODELS))
+                inside = all(0 <= x <= 1 and 0 <= y <= 1 for x, y in points)
+                if not (3 <= len(points) <= 2000 and inside) or key not in depth.MODELS:
+                    return self._json({"error": "invalid selection"}, 400)
+                path = resolve_photo(body["id"])
+                inv = compute_inverse_depth(path, key)
+                with _gpu_lock:
+                    mask = segmentation.segment(path, inv, points)
+                return self._send(200, mask, "image/png", {"Cache-Control": "no-store"})
             if url.path == "/api/save":
                 src = resolve_photo(q["id"])
                 body = self.rfile.read(int(self.headers["Content-Length"]))
