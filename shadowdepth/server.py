@@ -17,32 +17,47 @@ os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
 
 import argparse
 import hashlib
+import io
 import json
+import re
 import subprocess
+import tempfile
 import threading
 import time
 import traceback
 import urllib.parse
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
 
 import depth
 import security
+import updates
+from version import VERSION
 
 APP_DIR = Path(__file__).resolve().parent
 PROJECT = APP_DIR.parent
 CACHE = PROJECT / "cache"
 SETTINGS = CACHE / "settings.json"
-EXTS = {".png", ".jpg", ".jpeg"}
+PNG_CONVERSION_EXTS = {".heic", ".heif", ".avif"}
+PNG_EXTS = {".png"} | PNG_CONVERSION_EXTS
+EXTS = {".jpg", ".jpeg"} | PNG_EXTS
+MAX_PHOTOS = 5000
+MAX_IMAGE_CACHE_BYTES = 4 * 1024 ** 3
 VRCHAT_DIR = Path.home() / "Pictures" / "VRChat"
 
 _gpu_lock = threading.Lock()
+_depth_request_lock = threading.Lock()
+_depth_generation = 0
 _state_lock = threading.Lock()
+_settings_lock = threading.Lock()
+_edit_lock = threading.Lock()
+_image_cache_lock = threading.Lock()
 _models: dict = {}  # key -> 読み込み済みのモデル
 _photos: dict[str, Path] = {}  # id -> path（表示順）
 _source: dict = {"mode": "files", "folder": None}
+_update: dict | None = None  # 直近の確認で見つかった新しい版
 
 
 # ---------- 設定 ----------
@@ -54,9 +69,68 @@ def _load_settings() -> dict:
 
 
 def _save_settings(**kw) -> None:
-    s = _load_settings() | kw
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS.write_text(json.dumps(s, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _settings_lock:
+        write_atomic(SETTINGS, json.dumps(_load_settings() | kw, ensure_ascii=False).encode("utf-8"))
+
+
+def replace_with_retry(tmp: Path, path: Path) -> None:
+    # Windows では他のプロセスが短時間開いていると置き換えられない。
+    for attempt in range(11):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 10:
+                raise
+            time.sleep(0.1)
+
+
+@contextmanager
+def atomic_output(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        tmp = Path(stream.name)
+    try:
+        with tmp.open("wb") as stream:
+            yield stream
+        replace_with_retry(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    with atomic_output(path) as stream:
+        stream.write(data)
+
+
+def project_path(pid: str) -> Path:
+    return CACHE / "edits" / f"{_cache_key(resolve_photo(pid))}.json"
+
+
+def edit_mask_path(project: Path, mask_id: str) -> Path:
+    if not re.fullmatch(r"(?:[0-9]{1,16}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", mask_id):
+        raise ValueError("範囲 ID が正しくありません")
+    return project.with_suffix("") / f"{mask_id}.png"
+
+
+def save_edit(project: Path, payload: dict) -> None:
+    if not isinstance(payload, dict) or payload.get("version") != 2:
+        raise ValueError("編集データの形式が正しくありません")
+    try:
+        masks = {edit_mask_path(project, str(layer["maskId"]))
+                 for entry in payload["entries"] for layer in entry["state"]["layers"]}
+    except (KeyError, TypeError) as e:
+        raise ValueError("編集データの形式が正しくありません") from e
+    with _edit_lock:
+        if any(not mask.is_file() for mask in masks):
+            raise ValueError("編集データの範囲が見つかりません")
+        write_atomic(project, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+        for mask in project.with_suffix("").glob("*.png"):
+            if mask not in masks:
+                try:
+                    mask.unlink(missing_ok=True)
+                except OSError:
+                    pass  # 読み込み中のファイルは次の保存で削除する
 
 
 def out_dir() -> Path:
@@ -65,9 +139,16 @@ def out_dir() -> Path:
 
 def set_out_dir(path: str) -> Path:
     p = Path(path).expanduser().resolve()
+    validate_output_dir(p)
     p.mkdir(parents=True, exist_ok=True)
     _save_settings(out_dir=str(p))
     return p
+
+
+def validate_output_dir(p: Path) -> None:
+    for managed in ("cache", "shadowdepth", "installer", ".venv"):
+        if p.is_relative_to((PROJECT / managed).resolve()):
+            raise ValueError("アプリの管理フォルダ以外を保存先にしてください")
 
 
 def dialog_dir() -> Path:
@@ -93,12 +174,22 @@ def _is_photo(p: Path) -> bool:
     return p.suffix.lower() in EXTS and p.is_file()
 
 
+def collect_photos(paths: list[Path]) -> list[Path]:
+    found = {}
+    for path in paths:
+        for photo in path.rglob("*") if path.is_dir() else [path]:
+            if _is_photo(photo):
+                found[_pid(photo)] = photo
+                if len(found) > MAX_PHOTOS:
+                    raise ValueError(f"写真は一覧に {MAX_PHOTOS} 枚まで追加できます")
+    return sorted(found.values(), key=lambda photo: photo.stat().st_mtime, reverse=True)
+
+
 def open_folder(folder: str) -> None:
     root = Path(folder).resolve()
     if not root.is_dir():
         raise FileNotFoundError(folder)
-    files = [p for p in root.rglob("*") if _is_photo(p)]
-    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    files = collect_photos([root])
     with _state_lock:
         _photos.clear()
         _photos.update({_pid(p): p for p in files})
@@ -112,14 +203,15 @@ def add_photos(paths: list[str]) -> str | None:
     戻り値は画面で選ぶ写真の id（追加した先頭。すべて一覧にあれば、その先頭）。写真が無ければ None。
     """
     items = [Path(x).resolve() for x in paths]
-    files = [p for x in items for p in (x.rglob("*") if x.is_dir() else [x]) if _is_photo(p)]
+    files = collect_photos(items)
     if not files:
         return None
-    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     found = {_pid(p): p for p in files}
     folder = items[0] if len(items) == 1 and items[0].is_dir() else None
     with _state_lock:
         added = [pid for pid in found if pid not in _photos]
+        if len(_photos) + len(added) > MAX_PHOTOS:
+            raise ValueError(f"写真は一覧に {MAX_PHOTOS} 枚まで追加できます")
         if not _photos and folder:
             _source.update(mode="folder", folder=str(folder))
         elif added:
@@ -143,6 +235,7 @@ def state() -> dict:
         src = dict(_source)
     return {
         "source": src,
+        "theme": _load_settings().get("theme", "system"),
         "out_dir": str(out_dir()),
         "models": [{"key": m.key, "label": m.label, "badge": m.badge, "size": m.size,
                     "downloaded": m.is_downloaded()} for m in depth.MODELS.values()],
@@ -155,6 +248,12 @@ def state() -> dict:
     }
 
 
+def check_update() -> dict:
+    global _update
+    _update = updates.check_for_update()
+    return {"current": VERSION, "latest": _update and _update["version"]}
+
+
 def resolve_photo(pid: str) -> Path:
     with _state_lock:
         p = _photos.get(pid)
@@ -164,6 +263,36 @@ def resolve_photo(pid: str) -> Path:
 
 
 # ---------- 深度・サムネイル ----------
+def touch_cache(path: Path) -> None:
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+
+
+def trim_image_cache(keep: Path) -> None:
+    """キャッシュを書いたとき、深度とサムネイルを最終利用の古い順に削る。"""
+    candidates = []
+    total = 0
+    for directory, pattern in (("depth", "*.npy"), ("thumbs", "*.jpg")):
+        for path in (CACHE / directory).rglob(pattern):
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            total += st.st_size
+            if path != keep:
+                candidates.append((st.st_mtime_ns, st.st_size, path))
+    for _, size, path in sorted(candidates):
+        if total <= MAX_IMAGE_CACHE_BYTES:
+            break
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            continue
+        total -= size
+
+
 def depth_cache_path(path: Path, key: str) -> Path:
     return CACHE / "depth" / depth.MODELS[key].cache_dir / f"{_cache_key(path)}.npy"
 
@@ -176,32 +305,55 @@ def get_model(key: str):
     return _models[key]
 
 
-def compute_inverse_depth(path: Path, key: str) -> np.ndarray:
+class SupersededDepth(Exception):
+    """GPU を待っている間に新しい表示用の深度要求が届いた。"""
+
+
+def register_depth_request() -> int:
+    global _depth_generation
+    with _depth_request_lock:
+        _depth_generation += 1
+        return _depth_generation
+
+
+def compute_inverse_depth(path: Path, key: str, generation: int | None = None) -> np.ndarray:
     """逆深度 (1/m, 無限遠は 0) を float16 で返す。キャッシュがあればそれを使う。"""
     cache = depth_cache_path(path, key)
-    if cache.exists():
-        return np.load(cache)
     with _gpu_lock:
-        if cache.exists():
-            return np.load(cache)
+        with _depth_request_lock:
+            if generation is not None and generation != _depth_generation:
+                raise SupersededDepth
+        with _image_cache_lock:
+            if cache.exists():
+                try:
+                    inv = np.load(cache)
+                except (OSError, ValueError, EOFError):
+                    pass  # 壊れたキャッシュは再計算した結果で置き換える
+                else:
+                    touch_cache(cache)
+                    return inv
         model = get_model(key)
         t0 = time.perf_counter()
         inv = depth.MODELS[key].predict(model, path).astype(np.float16)
         print(f"[depth] {key} {path.name} {time.perf_counter() - t0:.1f}s", flush=True)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        tmp = cache.with_suffix(".tmp.npy")
-        np.save(tmp, inv)
-        tmp.replace(cache)
+        with _image_cache_lock:
+            with atomic_output(cache) as stream:
+                np.save(stream, inv)
+            trim_image_cache(cache)
         return inv
 
 
 def thumbnail(path: Path) -> Path:
-    t = CACHE / "thumbs" / f"{_cache_key(path)}.jpg"
+    t = CACHE / "thumbs" / f"{_cache_key(path)}-rgb.jpg"
     if not t.exists():
-        t.parent.mkdir(parents=True, exist_ok=True)
-        im = Image.open(path).convert("RGB")
+        im = depth.open_rgb(path)
         im.thumbnail((360, 360))
-        im.save(t, quality=82)
+        with io.BytesIO() as buffer:
+            im.save(buffer, format="JPEG", quality=82)
+            write_atomic(t, buffer.getvalue())
+        trim_image_cache(t)
+    else:
+        touch_cache(t)
     return t
 
 
@@ -227,9 +379,34 @@ class Handler(security.GuardedHandler):
         self._send(200, path.read_bytes(), ctype,
                    {"Cache-Control": "max-age=86400" if cache else "no-store"})
 
+    def _image(self, path: Path, ctype: str, etag: str, *, thumbnail_path: bool = False):
+        headers = {"Cache-Control": "no-cache", "ETag": f'"{etag}"'}
+        if self.headers.get("If-None-Match") == headers["ETag"]:
+            if thumbnail_path:
+                with _image_cache_lock:
+                    touch_cache(CACHE / "thumbs" / f"{etag}.jpg")
+            self.send_response(304)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.end_headers()
+            return
+        if thumbnail_path:
+            with _image_cache_lock:
+                body = thumbnail(path).read_bytes()
+        elif path.suffix.lower() in PNG_CONVERSION_EXTS:
+            with depth.open_photo(path) as im, io.BytesIO() as buffer:
+                im.save(buffer, format="PNG")
+                body = buffer.getvalue()
+        else:
+            body = path.read_bytes()
+        self._send(200, body, ctype, headers)
+
     def _body_json(self) -> dict:
         n = int(self.headers.get("Content-Length") or 0)
-        return json.loads(self.rfile.read(n) or b"{}")
+        body = json.loads(self.rfile.read(n) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("JSON オブジェクトを送ってください")
+        return body
 
     def do_GET(self):  # noqa: D102
         url = urllib.parse.urlparse(self.path)
@@ -237,27 +414,43 @@ class Handler(security.GuardedHandler):
         try:
             if url.path in ("/", "/index.html"):
                 return self._file(APP_DIR / "static" / "index.html", "text/html; charset=utf-8", False)
-            if url.path in ("/retouch.js", "/crop.js", "/history.js"):
+            if url.path in ("/retouch.js", "/crop.js", "/history.js", "/edit-storage.js"):
                 return self._file(APP_DIR / "static" / url.path[1:], "text/javascript; charset=utf-8", False)
             if url.path == "/favicon.ico":
                 return self._file(APP_DIR / "shadowdepth.ico", "image/x-icon")
             if url.path == "/api/state":
                 return self._json(state())
+            if url.path == "/api/update":
+                return self._json(check_update())
+            if url.path == "/api/edit":
+                path = project_path(q["id"])
+                return self._json(json.loads(path.read_bytes()) if path.exists() else None)
+            if url.path == "/api/edit-mask":
+                return self._file(edit_mask_path(project_path(q["id"]), q["mask"]), "image/png", False)
             if url.path == "/api/thumb":
-                return self._file(thumbnail(resolve_photo(q["id"])), "image/jpeg")
+                p = resolve_photo(q["id"])
+                return self._image(p, "image/jpeg", f"{_cache_key(p)}-rgb", thumbnail_path=True)
             if url.path == "/api/image":
                 p = resolve_photo(q["id"])
-                ctype = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
-                return self._file(p, ctype)
+                ctype = "image/png" if p.suffix.lower() in PNG_EXTS else "image/jpeg"
+                return self._image(p, ctype, _cache_key(p))
             if url.path == "/api/depth":
                 key = q.get("model") or next(iter(depth.MODELS))
                 if key not in depth.MODELS:
                     return self._json({"error": "unknown model"}, 400)
-                inv = compute_inverse_depth(resolve_photo(q["id"]), key)
+                path = resolve_photo(q["id"])
+                inv = compute_inverse_depth(path, key, register_depth_request())
                 h, w = inv.shape
                 return self._send(200, inv.astype("<f2").tobytes(), "application/octet-stream",
                                   {"X-Width": str(w), "X-Height": str(h), "Cache-Control": "no-store"})
             return self._json({"error": "not found"}, 404)
+        except SupersededDepth:
+            try:
+                return self._json({"error": "新しい深度要求を優先しました"}, 409)
+            except ConnectionError:
+                return
+        except ConnectionError:
+            return  # 写真の切り替えでブラウザが接続を閉じた
         except FileNotFoundError:
             return self._json({"error": "photo not found"}, 404)
         except Exception as e:  # noqa: BLE001
@@ -271,7 +464,7 @@ class Handler(security.GuardedHandler):
             if url.path == "/api/add-photos":
                 selected = add_photos(self._body_json().get("paths", []))
                 if selected is None:
-                    return self._json({"error": "PNG / JPG の写真が見つかりません"}, 400)
+                    return self._json({"error": "PNG / JPG / HEIC / HEIF / AVIF の写真が見つかりません"}, 400)
                 return self._json(state() | {"selected": selected})
             if url.path == "/api/remove-photo":
                 remove_photo(self._body_json()["id"])
@@ -279,6 +472,25 @@ class Handler(security.GuardedHandler):
             if url.path == "/api/open-folder":
                 open_folder(self._body_json()["path"])
                 return self._json(state())
+            if url.path == "/api/theme":
+                theme = self._body_json().get("theme")
+                if theme not in ("system", "light", "dark"):
+                    return self._json({"error": "テーマが正しくありません"}, 400)
+                _save_settings(theme=theme)
+                return self._json({"ok": True})
+            if url.path == "/api/edit":
+                payload = self._body_json()
+                save_edit(project_path(q["id"]), payload)
+                return self._json({"ok": True})
+            if url.path == "/api/edit-mask":
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                mask = edit_mask_path(project_path(q["id"]), q["mask"])
+                if not body.startswith(b"\x89PNG\r\n\x1a\n"):
+                    return self._json({"error": "範囲の PNG が正しくありません"}, 400)
+                with _edit_lock:
+                    if not mask.exists():
+                        write_atomic(mask, body)
+                return self._json({"ok": True})
             if url.path == "/api/out-dir":
                 set_out_dir(self._body_json()["path"])
                 return self._json(state())
@@ -296,20 +508,39 @@ class Handler(security.GuardedHandler):
                     mask = segmentation.segment(path, inv, points)
                 return self._send(200, mask, "image/png", {"Cache-Control": "no-store"})
             if url.path == "/api/save":
+                if "Content-Length" not in self.headers:
+                    return self._json({"error": "本文の長さを指定してください"}, 400)
                 src = resolve_photo(q["id"])
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 if not body.startswith(b"\x89PNG\r\n\x1a\n"):
                     return self._json({"error": "PNG ではないデータは保存できません"}, 400)
-                out = out_dir()
+                out = out_dir().resolve()
+                validate_output_dir(out)
                 out.mkdir(parents=True, exist_ok=True)
-                dst = out / f"{src.stem}_shadowdepth.png"
-                i = 2
-                while dst.exists():
-                    dst = out / f"{src.stem}_shadowdepth{i}.png"
-                    i += 1
-                dst.write_bytes(body)
+                i = 1
+                while True:
+                    suffix = str(i) if i > 1 else ""
+                    dst = out / f"{src.stem}_shadowdepth{suffix}.png"
+                    try:
+                        stream = dst.open("xb")
+                    except FileExistsError:
+                        i += 1
+                        continue
+                    try:
+                        with stream:
+                            stream.write(body)
+                    except OSError:
+                        dst.unlink(missing_ok=True)
+                        raise
+                    break
                 print(f"[save] {dst}", flush=True)
                 return self._json({"path": str(dst)})
+            if url.path == "/api/open-release":
+                # 画面から URL は受け取らず、サーバーが確認したページだけを既定のブラウザで開く
+                if _update is None:
+                    return self._json({"error": "新しい版は見つかっていません"}, 404)
+                os.startfile(_update["url"])
+                return self._json({"ok": True})
             if url.path == "/api/reveal":
                 # 最後に保存したファイルをエクスプローラーで選択表示（無ければ保存フォルダを開く）
                 out = out_dir()
@@ -321,6 +552,8 @@ class Handler(security.GuardedHandler):
                     os.startfile(out)
                 return self._json({"ok": True})
             return self._json({"error": "not found"}, 404)
+        except ValueError as e:
+            return self._json({"error": str(e)}, 400)
         except FileNotFoundError as e:
             return self._json({"error": f"見つかりません: {e}"}, 404)
         except Exception as e:  # noqa: BLE001

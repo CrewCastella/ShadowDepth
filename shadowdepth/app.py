@@ -60,7 +60,7 @@ except Exception as e:
     _show_error(e)
     raise
 
-IMAGE_TYPES = ("画像ファイル (*.png;*.jpg;*.jpeg)", "すべてのファイル (*.*)")
+IMAGE_TYPES = ("画像ファイル (*.png;*.jpg;*.jpeg;*.heic;*.heif;*.avif)", "すべてのファイル (*.*)")
 
 
 def _dialog(kind: str):

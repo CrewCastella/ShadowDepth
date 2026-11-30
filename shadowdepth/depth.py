@@ -11,6 +11,9 @@ from typing import Any, Callable
 
 import numpy as np
 from PIL import Image, ImageOps
+from pillow_heif import register_heif_opener
+
+register_heif_opener()
 
 # 半精度で計算する GPU の種類。cuda は NVIDIA と AMD (ROCm)、xpu は Intel
 AMP_DEVICES = ("cuda", "xpu")
@@ -57,13 +60,23 @@ def load_model():
     return model.to(device).eval()
 
 
+def open_photo(path: Path) -> Image.Image:
+    """EXIF の向きを反映し、元ファイルから切り離した画像を返す。"""
+    with Image.open(path) as source:
+        return ImageOps.exif_transpose(source)
+
+
+def open_rgb(path: Path) -> Image.Image:
+    """EXIF の向きと 16bit PNG の階調を反映した RGB 画像を返す。"""
+    im = open_photo(path)
+    if im.mode.startswith("I;16"):
+        im = Image.fromarray((np.array(im) >> 8).astype(np.uint8))
+    return im.convert("RGB")
+
+
 def load_rgb(path: Path) -> np.ndarray:
     """EXIF の向きを反映した RGB の (H, W, 3) uint8 配列を返す。"""
-    im = Image.open(path)
-    ImageOps.exif_transpose(im, in_place=True)
-    if im.mode.startswith("I;16"):  # そのまま変換すると 8bit に切り詰められるので先に縮める
-        im = Image.fromarray((np.array(im) >> 8).astype(np.uint8))
-    return np.array(im.convert("RGB"))
+    return np.array(open_rgb(path))
 
 
 def predict_inverse_depth(model, rgb: np.ndarray) -> np.ndarray:

@@ -1,5 +1,6 @@
 """インストーラの GPU 判定と、入れるパッケージの指定のテスト（何もインストールしない）。"""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -99,6 +100,30 @@ class FilesTest(unittest.TestCase):
         line = next(l for l in script.splitlines() if l.strip().startswith("File /r ") and "shadowdepth" in l)
         for name in ("local_models.py", "capture_window.ps1"):
             self.assertIn(f'/x "{name}"', line)
+
+    def test_exe_powershell_commands_do_not_use_inner_double_quotes(self):
+        # -Command "..." の中の " は PowerShell に渡る前に消える。@("cache", ...) が構文エラーになり、
+        # 更新とアンインストールが毎回止まった
+        script = (setup.ROOT / "installer" / "ShadowDepth.nsi").read_text(encoding="utf-8")
+        commands = [line for line in script.splitlines() if line.strip().startswith("nsExec::")]
+        self.assertTrue(commands)
+        for line in commands:
+            self.assertNotIn('$\\"', line)
+            self.assertEqual(line.split(" -Command ", 1)[1].count('"'), 2, line)
+
+    def test_wizard_knows_every_setup_step(self):
+        # インストーラの画面は「==> …」の行で進み具合を出すので、文を変えたら Wizard.cs も直す
+        wizard = (setup.ROOT / "installer" / "wizard" / "Wizard.cs").read_text(encoding="utf-8")
+        markers = re.findall(r'new Phase\("([^"]+)"', wizard)
+        source = (setup.ROOT / "installer" / "setup.py").read_text(encoding="utf-8")
+        steps = [s for call in re.findall(r"\bstep\((.*)\)$", source, re.MULTILINE)
+                 if not call.startswith("text:") for s in re.findall(r'"([^"]*[ぁ-んァ-ン一-龠][^"]*)"', call)]
+        steps += re.findall(r"Write-Host '==> ([^']+)'", (setup.ROOT / "install.ps1").read_text(encoding="ascii"))
+        self.assertGreater(len(steps), 10)
+        for text in steps:
+            self.assertTrue(any(text.startswith(m) for m in markers), text)
+        for marker in markers:
+            self.assertTrue(any(s.startswith(marker) for s in steps), marker)
 
     def test_installer_does_not_cut_off_a_program_pipeline(self):
         # PowerShell 5.1 では、プログラムの出力を Select-Object -First に流すと途中で打ち切られ、

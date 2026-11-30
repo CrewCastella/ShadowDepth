@@ -133,15 +133,21 @@ def clean_mask(best):
     return best | small[holes]
 
 
+def load_pretrained():
+    from transformers import SamModel, SamProcessor
+
+    processor = SamProcessor.from_pretrained(REPO, revision=REVISION)
+    model = SamModel.from_pretrained(REPO, revision=REVISION)
+    return processor, model
+
+
 def segment(path, inverse_depth, points):
     global _model, _processor
     import torch
-    from transformers import SamModel, SamProcessor
 
     if _model is None:
-        processor = SamProcessor.from_pretrained(REPO, revision=REVISION)
-        model = SamModel.from_pretrained(REPO, revision=REVISION).to(depth.pick_device(torch)).eval()
-        _processor, _model = processor, model
+        processor, model = load_pretrained()
+        _processor, _model = processor, model.to(depth.pick_device(torch)).eval()
     rgb = Image.fromarray(depth.load_rgb(path))
     rgb.thumbnail((1024, 1024), Image.Resampling.LANCZOS)
     w, h = rgb.size
@@ -180,5 +186,6 @@ def segment(path, inverse_depth, points):
     mask = clean_mask(add_parts(base, parts(), inv, lasso))
     image = Image.new("RGBA", (w, h), "white")
     image.putalpha(Image.fromarray((mask * 255).astype(np.uint8)))
-    out = BytesIO(); image.save(out, format="PNG")
+    out = BytesIO()
+    image.save(out, format="PNG")
     return out.getvalue()

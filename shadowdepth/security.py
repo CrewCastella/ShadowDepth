@@ -98,7 +98,7 @@ class GuardedHandler(BaseHTTPRequestHandler):
         text = lengths[0].strip() if lengths else "0"
         if not re.fullmatch(r"[0-9]{1,12}", text):
             return self._reject(400, "本文の長さの指定が正しくありません")
-        image = path == IMAGE_UPLOAD_PATH
+        image = path in (IMAGE_UPLOAD_PATH, "/api/edit-mask")
         if int(text) > (MAX_IMAGE_BYTES if image else MAX_JSON_BYTES):
             return self._reject(413, "送られたデータが大きすぎます")
         expected = "image/png" if image else "application/json"

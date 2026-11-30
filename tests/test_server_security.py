@@ -76,6 +76,76 @@ class ServerSecurityTest(unittest.TestCase):
         h.update({k.replace("_", "-"): v for k, v in headers.items()})
         return self.request("POST", path, h, json.dumps(obj).encode())
 
+    def test_edit_manifest_migrates_inline_masks_and_collects_unreferenced_files(self):
+        edit = f"/api/edit?id={self.photo_id}"
+        mask = f"/api/edit-mask?id={self.photo_id}&mask=12"
+        entries = [{"label": "範囲", "state": {"layers": [{"maskId": 12}]}}]
+        legacy = {"version": 1, "pos": 0, "entries": entries, "masks": {"12": "legacy"}}
+        project = server.project_path(self.photo_id)
+        server.write_atomic(project, json.dumps(legacy).encode())
+        self.assertEqual(json.loads(self.request("GET", edit)[2]), legacy)
+        metadata = {"version": 2, "pos": 0, "entries": entries}
+        self.assertEqual(self.post_json(edit, metadata)[0], 400)
+        self.assertEqual(json.loads(self.request("GET", edit)[2]), legacy)
+
+        png = (self.tmp / "photo.png").read_bytes()
+        self.assertEqual(self.request("POST", mask, {"Origin": self.origin, "Content-Type": "image/png"}, png)[0], 200)
+        self.assertEqual(self.post_json(edit, metadata)[0], 200)
+        self.assertEqual(json.loads(self.request("GET", edit)[2]), metadata)
+        self.assertEqual(self.request("GET", mask)[2], png)
+        self.assertEqual(self.post_json(edit, metadata | {"entries": [{"state": {"layers": []}}]})[0], 200)
+        self.assertEqual(self.request("GET", mask)[0], 404)
+
+    def test_edit_uses_normal_json_limit(self):
+        status, _, _ = self.request("POST", f"/api/edit?id={self.photo_id}", {
+            "Origin": self.origin, "Content-Type": "application/json",
+            "Content-Length": str(security.MAX_JSON_BYTES + 1),
+        })
+        self.assertEqual(status, 413)
+
+    def test_images_are_revalidated_after_overwrite(self):
+        for endpoint in ("image", "thumb"):
+            with self.subTest(endpoint=endpoint):
+                path = f"/api/{endpoint}?id={self.photo_id}"
+                status, headers, original = self.request("GET", path)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Cache-Control"], "no-cache")
+                condition = {"If-None-Match": headers["ETag"]}
+                self.assertEqual(self.request("GET", path, condition)[0], 304)
+                Image.new("RGB", (9, 8), "red").save(self.tmp / "photo.png")
+                status, headers, updated = self.request("GET", path, condition)
+                self.assertEqual(status, 200)
+                self.assertNotEqual(headers["ETag"], condition["If-None-Match"])
+                self.assertNotEqual(updated, original)
+                Image.new("RGB", (8, 8)).save(self.tmp / "photo.png")
+
+    def test_heic_heif_and_avif_are_served_as_png(self):
+        for ext, fmt in (("HEIC", "HEIF"), ("heif", "HEIF"), ("avif", "AVIF")):
+            with self.subTest(ext=ext):
+                path = self.tmp / f"other.{ext}"
+                Image.new("RGB", (16, 12), "red").save(path, format=fmt)
+                original = path.read_bytes()
+                status, _, body = self.post_json("/api/add-photos", {"paths": [str(path)]})
+                self.assertEqual(status, 200)
+                photo_id = json.loads(body)["selected"]
+
+                status, headers, body = self.request("GET", f"/api/image?id={photo_id}")
+                self.assertEqual(status, 200)
+                self.assertEqual(headers["Content-Type"], "image/png")
+                with Image.open(io.BytesIO(body)) as image:
+                    self.assertEqual(image.format, "PNG")
+                    self.assertEqual(image.size, (16, 12))
+                self.assertEqual(self.request("GET", f"/api/thumb?id={photo_id}")[0], 200)
+                self.assertEqual(server.depth.load_rgb(path).shape, (12, 16, 3))
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_invalid_json_shape_and_missing_png_length_return_bad_request(self):
+        self.assertEqual(self.post_json("/api/add-photos", [])[0], 400)
+        status, _, _ = self.request("POST", f"/api/save?id={self.photo_id}", {
+            "Origin": self.origin, "Content-Type": "image/png",
+        })
+        self.assertEqual(status, 400)
+
     # ---------- トークン ----------
     def test_launch_url_moves_token_to_cookie(self):
         status, headers, _ = self.request("GET", f"/?token={self.srv.token}", cookie=False)

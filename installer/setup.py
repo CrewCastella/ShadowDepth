@@ -176,6 +176,13 @@ from huggingface_hub import hf_hub_download
 hf_hub_download(depth.REPO, depth.FILENAME, revision=depth.REVISION)
 """
 
+DOWNLOAD_SAM = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+from segmentation import load_pretrained
+load_pretrained()
+"""
+
 INFERENCE = r"""
 import sys, time
 sys.path.insert(0, sys.argv[1])
@@ -256,7 +263,18 @@ def resolve_plan(args, gpus: list[dict]) -> Plan:
     return Plan(args.backend, detected.gpu, gfx)
 
 
+def use_utf8_output() -> None:
+    """出力が画面ではなくパイプのとき（インストーラの画面から実行したとき）に、順番と文字化けを防ぐ。
+
+    install.ps1 は -I を付けて実行するので PYTHONUTF8 が効かない。ここで同じ指定を反映する。
+    """
+    if os.environ.get("PYTHONUTF8") == "1":
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+
+
 def main(argv=None):
+    use_utf8_output()
     args = parse_args(argv)
     step("GPU を調べています")
     gpus = detect_gpus()
@@ -300,11 +318,14 @@ def main(argv=None):
              "  - GPU を使わずに入れるには: install.cmd -Backend cpu")
 
     if not args.skip_model:
-        step("深度推定のモデルを取得します（初回は約 1.3GB）")
+        step("深度推定モデルを取得します")
         if not venv_python(DOWNLOAD, capture=False):  # ダウンロードの進み具合を画面に出す
-            fail("モデルを取得できませんでした。通信を確認して、もう一度実行してください。")
+            fail("深度推定モデルを取得できませんでした。通信を確認して、もう一度実行してください。")
+        step("被写体選択モデルを取得します")
+        if not venv_python(DOWNLOAD_SAM, capture=False):
+            fail("被写体選択モデルを取得できませんでした。通信を確認して、もう一度実行してください。")
         if plan.backend != "cpu":
-            step("テスト推論をします（初回は時間がかかることがあります）")
+            step("テスト推論をします")
             if not venv_python(INFERENCE):
                 fail("テスト推論に失敗しました。ドライバを最新にするか、install.cmd -Backend cpu を試してください。")
 

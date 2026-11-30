@@ -348,6 +348,10 @@
   .mask-bar .ctl { flex-basis: 150px; }
   .mask-bar .seg button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
   .toast button { margin-left: 14px; padding: 3px 10px; border: 1px solid currentColor; border-radius: var(--r-sm); background: none; color: inherit; font-size: 12px; font-weight: 600; }
+  /* 新しい版の案内。閉じるまで残すので、すぐ消える toast とは分ける */
+  .update-note { position: fixed; right: 18px; top: 82px; z-index: 65; display: flex; flex-direction: column; gap: 10px; width: min(320px, calc(100vw - 36px)); padding: 14px 16px; border: 1px solid var(--brand); border-radius: var(--r-md); background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); font-size: 12.5px; line-height: 1.6; animation: pop .28s var(--ease) both; }
+  .update-note div { display: flex; justify-content: flex-end; gap: 8px; }
+  .update-note .btn-ghost { min-height: 30px; padding: 0 12px; font-size: 12px; }
 
   /* ═══ motion ═══ */
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
@@ -577,7 +581,7 @@
         <span class="count" id="layerCount" hidden></span>
       </div>
       <div class="layers-add">
-        <button class="btn-ghost" id="aiSelect" aria-pressed="false" title="写真の被写体をドラッグで囲んで、範囲を自動で選びます（初回はモデルをダウンロードします）">
+        <button class="btn-ghost" id="aiSelect" aria-pressed="false" title="写真の被写体をドラッグで囲んで、範囲を自動で選びます">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5 1.8 4.7 4.7 1.8-4.7 1.8L11 18l-1.8-4.7-4.7-1.8 4.7-1.8L11 5Z"/><path d="M18.5 3v4M16.5 5h4"/></svg>
           AIで被写体を選択
         </button>
@@ -627,6 +631,7 @@
 <script src="/retouch.js"></script>
 <script src="/crop.js"></script>
 <script src="/history.js"></script>
+<script src="/edit-storage.js"></script>
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
@@ -643,7 +648,11 @@ function applyTheme(t) {
 }
 const savedTheme = localStorage.getItem(THEME_KEY);
 applyTheme(savedTheme === "light" || savedTheme === "dark" ? savedTheme : "system");
-$("#theme").onchange = (e) => applyTheme(e.target.value);
+$("#theme").onchange = (e) => {
+  const theme = e.target.value;
+  applyTheme(theme);
+  guarded(() => post("/api/theme", { theme }));
+};
 
 let toastTimer = 0;
 function toast(msg, err = false, action = null) {
@@ -686,25 +695,26 @@ $("#rtToggle").onclick = () => {
 };
 $("#rtClose").onclick = closeDrawers;
 scrim.onclick = closeDrawers;
+const narrow = () => window.matchMedia("(max-width: 1060px)").matches;
 window.addEventListener("resize", () => {
-  if (!window.matchMedia("(max-width: 1060px)").matches) closeDrawers();
+  if (!narrow()) closeDrawers();
 });
 
 const st = {
   mode: "focus",
-  photos: [], idx: -1, models: [], model: localStorage.getItem("sd.model"),
+  photo: null, photos: [], idx: -1, models: [], model: localStorage.getItem("sd.model"),
   img: null, w: 0, h: 0, inv: null, invRange: [0, 1], focus: null, focusPx: null,
-  token: 0, aperture: +$("#ap").value, hi: +$("#hi").value,
-  rt: Retouch.defaults(),          // 今の写真のレタッチ（スライダーの値）
-  layers: [], selectedLayer: null, layerByPhoto: new Map(),
+  token: 0, editRead: null, depthRequest: null, depthFailed: false, aperture: +$("#ap").value, hi: +$("#hi").value,
+  baseRt: Retouch.defaults(), rt: Retouch.defaults(),          // 今の写真のレタッチ（スライダーの値）
+  layers: [], selectedLayer: null, editsByPhoto: new Map(),
   selection: new Set(), collapsed: new Set(),  // 複数選択中のレイヤー、閉じているグループ名
   tool: "adjust", showMask: false, hoverLayer: null, aiPicking: false, segmenting: false,
   thumbBase: null,                 // レイヤー一覧の縮小画像の元
-  rtByPhoto: new Map(),            // 写真ごとのレタッチ（アプリを開いている間だけ覚えておく）
   historyByPhoto: new Map(), history: null,  // 写真ごとの編集の履歴と、今の写真の履歴
-  crop: null, cropping: null, cropByPhoto: new Map(),  // トリミング（適用済み・編集中・写真ごと）
+  crop: null, cropping: null,  // トリミング（適用済み・編集中・写真ごと）
   sample: null, hazeTone: 1,       // 自動レタッチ用に縮小した写真
   compare: false,                  // 「元の写真」を表示中
+  lastSaved: null, pendingList: null, exportCompletion: null, outDir: "",
   exporting: false,                // 書き出し中は、画面の描画も写真の切り替えもしない
 };
 
@@ -809,7 +819,7 @@ void main(){
 // 近傍がシャープ（ボケ量が小さい）なら混ぜないので、ピント面の輪郭は保たれる。
 const FS2 = `#version 300 es
 precision highp float;
-uniform sampler2D uSrc; uniform float uDen; uniform float uDenMax;
+uniform sampler2D uSrc; uniform sampler2D uOriginal; uniform float uDen; uniform float uDenMax;
 // レタッチ（uRt が 0 のときは何もせず、従来と同じ式で出力する）。深度は 1 番のテクスチャ
 uniform sampler2D uInv; uniform sampler2D uMask; uniform int uLayer; uniform int uRt; uniform float uFocus; uniform vec2 uRange; uniform float uHazeTone;
 uniform float uBgStart, uEv, uBgEv, uContrast, uSat, uBgSat, uTemp, uBgTemp, uSplit, uHl, uSh, uVig, uShade, uHaze;
@@ -912,7 +922,8 @@ void main(){
     vec2 uv = vec2(gl_FragCoord.x, float(sz.y) - gl_FragCoord.y) / vec2(sz);
     g = mix(c.rgb, g, texture(uMask, uv).a);
   }
-  o = vec4(g, 1.);
+  vec2 originalUv = vec2(gl_FragCoord.x, float(sz.y) - gl_FragCoord.y) / vec2(sz);
+  o = vec4(g, texture(uOriginal, originalUv).a);
 }`;
 
 function compile(type, src) {
@@ -928,17 +939,20 @@ function link(fs) {
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
   return p;
 }
-if (!gl.getExtension("EXT_color_buffer_float")) alert("このブラウザは EXT_color_buffer_float 非対応です");
+if (!gl?.getExtension("EXT_color_buffer_float")) {
+  alert("WebGL 2 と浮動小数点描画に対応した環境が必要です。");
+  throw new Error("WebGL 2 floating-point rendering unavailable");
+}
 const prog = link(FS), prog2 = link(FS2), progTile = link(FS_TILE), progDil = link(FS_DILATE);
 const uniforms = (p, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)]));
 const U = uniforms(prog, ["uImg","uInv","uOut","uOff","uFocus","uK","uMaxR","uMode","uRange","uLod","uTiles","uTileSize","uQuality","uMaxN","uHi"]);
-const U2 = uniforms(prog2, ["uSrc","uDen","uDenMax","uInv","uMask","uLayer","uRt","uFocus","uRange","uHazeTone","uBgStart","uEv","uBgEv",
+const U2 = uniforms(prog2, ["uSrc","uOriginal","uDen","uDenMax","uInv","uMask","uLayer","uRt","uFocus","uRange","uHazeTone","uBgStart","uEv","uBgEv",
   "uContrast","uSat","uBgSat","uTemp","uBgTemp","uSplit","uHl","uSh","uVig","uShade","uHaze","uCurveDark","uCurveMid","uCurveLight","uHue","uLight","uFrame"]);
 const UT = uniforms(progTile, ["uInv","uOut","uFocus","uK","uMaxR","uTileSize"]);
 const UD = uniforms(progDil, ["uSrc","uTileSize"]);
 // テクスチャユニット: 0=画像 1=逆深度 2=1パス目結果 3=作業用 4=膨張済みタイル 5=タイル
 gl.useProgram(prog); gl.uniform1i(U.uImg, 0); gl.uniform1i(U.uInv, 1); gl.uniform1i(U.uTiles, 4);
-gl.useProgram(prog2); gl.uniform1i(U2.uSrc, 2); gl.uniform1i(U2.uInv, 1); gl.uniform1i(U2.uMask, 6);
+gl.useProgram(prog2); gl.uniform1i(U2.uOriginal, 0); gl.uniform1i(U2.uSrc, 2); gl.uniform1i(U2.uInv, 1); gl.uniform1i(U2.uMask, 6);
 gl.useProgram(progTile); gl.uniform1i(UT.uInv, 1);
 gl.useProgram(progDil); gl.uniform1i(UD.uSrc, 5);
 const TILE = 16;
@@ -954,7 +968,12 @@ function makeTarget(w, h, internal, format, type) {
   const fb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  if (status !== gl.FRAMEBUFFER_COMPLETE) {
+    gl.deleteFramebuffer(fb); gl.deleteTexture(tex);
+    throw new Error("描画用メモリを確保できませんでした。");
+  }
   return { tex, fb, w, h, free() { gl.deleteFramebuffer(fb); gl.deleteTexture(tex); } };
 }
 const targets = {};
@@ -1042,8 +1061,6 @@ function pass1(W, H, target, vp, opts) {
 }
 // ボケをかけるか（深度とピントがあり、「元の写真」の表示中でないとき）
 const blurReady = () => !!st.inv && st.focus != null && !st.compare;
-// レタッチをかけるか（何も動かしていない・深度の表示中・「元の写真」の表示中はかけない）
-const retouchOn = (opts) => !!st.inv && !st.compare && !(opts.depth ?? $("#showDepth").checked) && !Retouch.isNeutral(st.rt);
 
 // 2パス目: ノイズ除去 + レタッチ + sRGB へ戻して fb（null なら画面）に描く
 function pass2(src, fb, vp, opts, layer = null) {
@@ -1052,11 +1069,11 @@ function pass2(src, fb, vp, opts, layer = null) {
   gl.uniform1f(U2.uDen, layer ? 0 : 0.5);
   gl.uniform1f(U2.uDenMax, opts.denMax);
   const values = layer ? layer.rt : st.baseRt;
-  const on = !!st.inv && !st.compare && !(opts.depth ?? $("#showDepth").checked) && !Retouch.isNeutral(values);
+  const on = !st.compare && !(opts.depth ?? $("#showDepth").checked) && !Retouch.isNeutral(values);
   gl.uniform1i(U2.uRt, on ? 1 : 0);
   if (on) {
     const u = Retouch.uniforms(values);
-    gl.uniform1f(U2.uFocus, st.focus); gl.uniform2f(U2.uRange, st.invRange[0], st.invRange[1]);
+    gl.uniform1f(U2.uFocus, st.focus ?? 0); gl.uniform2f(U2.uRange, st.invRange[0], st.invRange[1]);
     gl.uniform1f(U2.uHazeTone, st.hazeTone);
     const frame = viewRect();
     gl.uniform4f(U2.uFrame, frame.x / st.w, frame.y / st.h, frame.w / st.w, frame.h / st.h);
@@ -1076,7 +1093,7 @@ function pass2(src, fb, vp, opts, layer = null) {
 
 let raf = 0;
 function render() {
-  if (raf) return;
+  if (raf || gl.isContextLost()) return;
   raf = requestAnimationFrame(() => {
     raf = 0;
     // 書き出し中に画面を描くと、書き出しと共有している探索半径のテクスチャが差し替わって保存結果が壊れる
@@ -1097,12 +1114,13 @@ function layout() {
   const r = stage.getBoundingClientRect(), view = viewRect();
   const pad = st.cropping ? { top: 18, side: 18, bottom: 18 } : st.aiPicking ? { top: 56, side: 28, bottom: 24 } : { top: 0, side: 0, bottom: 0 };
   const boxW = Math.max(1, r.width - pad.side * 2), boxH = Math.max(1, r.height - pad.top - pad.bottom);
-  const scale = Math.min(boxW / view.w, boxH / view.h);
+  const zoom = st.cropping || st.aiPicking ? 1 : viewZoom;
+  const scale = Math.min(boxW / view.w, boxH / view.h) * zoom;
   const cssW = Math.floor(st.w * scale), cssH = Math.floor(st.h * scale);
   const sx = cssW / st.w, sy = cssH / st.h;
   cv.style.width = cssW + "px"; cv.style.height = cssH + "px";
-  cv.style.left = Math.round(pad.side + (boxW - view.w * sx) / 2 - view.x * sx) + "px";
-  cv.style.top = Math.round(pad.top + (boxH - view.h * sy) / 2 - view.y * sy) + "px";
+  cv.style.left = Math.round(pad.side + (boxW - view.w * sx) / 2 - view.x * sx + (zoom > 1 ? viewPan.x : 0)) + "px";
+  cv.style.top = Math.round(pad.top + (boxH - view.h * sy) / 2 - view.y * sy + (zoom > 1 ? viewPan.y : 0)) + "px";
   cv.style.clipPath = view.w === st.w && view.h === st.h ? ""
     : `inset(${view.y * sy}px ${(st.w - view.x - view.w) * sx}px ${(st.h - view.y - view.h) * sy}px ${view.x * sx}px round var(--r-sm))`;
   const dpr = window.devicePixelRatio || 1;
@@ -1112,6 +1130,26 @@ function layout() {
   cv.height = Math.max(1, Math.round(cssH * dpr * fit));
   placeCropBox(); render();
 }
+let viewZoom = 1;
+const viewPan = { x: 0, y: 0 };
+function resetViewZoom() { viewZoom = 1; viewPan.x = viewPan.y = 0; }
+stage.addEventListener("wheel", (event) => {
+  if (!event.ctrlKey || !st.photo || st.cropping || st.aiPicking || st.exporting) return;
+  event.preventDefault();
+  viewZoom = Math.max(1, Math.min(8, viewZoom * (event.deltaY < 0 ? 1.25 : 0.8)));
+  if (viewZoom === 1) resetViewZoom();
+  layout();
+}, { passive: false });
+stage.addEventListener("pointerdown", (event) => {
+  if (event.button !== 1 || viewZoom === 1 || st.cropping || st.aiPicking) return;
+  event.preventDefault();
+  stage.setPointerCapture(event.pointerId);
+});
+stage.addEventListener("pointermove", (event) => {
+  if (!stage.hasPointerCapture(event.pointerId) || !(event.buttons & 4)) return;
+  viewPan.x += event.movementX; viewPan.y += event.movementY;
+  layout();
+});
 new ResizeObserver(layout).observe(stage);
 
 // ---------- 深度 ----------
@@ -1161,7 +1199,7 @@ function updateStatus() {
   let s = "";
   if (st.focus != null && st.inv) s = st.focus > 0.005 ? `ピント ${(1 / st.focus).toFixed(2)} m` : "ピント ∞";
   if (s && st.crop) s += ` · トリミング ${st.crop.w} × ${st.crop.h} px`;
-  $("#status").textContent = s || (p ? "深度を読み込んでいます" : "");
+  $("#status").textContent = s || (p ? (st.depthFailed ? "深度を計算できませんでした" : "深度を読み込んでいます") : "");
 }
 
 let busyTimer = 0;
@@ -1198,39 +1236,43 @@ function setModels(models) {
 
 async function loadDepth(keepCurrent = false) {
   const p = st.photos[st.idx], m = curModel(); if (!p || !m) return;
+  st.depthRequest?.abort();
+  const controller = st.depthRequest = new AbortController();
   const tok = ++st.token;
   // モデルを切り替えたときは、新しい深度が届くまで今の深度で表示を続ける
-  if (!keepCurrent || !st.inv) { st.inv = null; blankInv(); $("#save").disabled = true; $("#auto").disabled = true; render(); }
-  busy(p.cached[m.key] ? "深度を読み込み中"
-    : m.downloaded ? "深度を計算中"
-    : `初回のみモデル（${m.size}）をダウンロードして深度を計算中`);
+  if (!keepCurrent || !st.inv) { st.inv = null; blankInv(); $("#auto").disabled = true; render(); }
+  busy(p.cached[m.key] ? "深度を読み込み中" : "深度を計算中");
   try {
-    const r = await fetch(`/api/depth?id=${encodeURIComponent(p.id)}&model=${encodeURIComponent(m.key)}`);
+    const r = await fetch(`/api/depth?id=${encodeURIComponent(p.id)}&model=${encodeURIComponent(m.key)}`, { signal: controller.signal });
     if (!r.ok) throw new Error((await r.json()).error);
     const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
     const u16 = new Uint16Array(await r.arrayBuffer());
+    if (st.exportCompletion) await st.exportCompletion;
     if (tok !== st.token) return;
-    if (w !== st.w || h !== st.h) throw new Error(`深度サイズ不一致 ${w}x${h}`);
+    if (w !== st.w || h !== st.h || u16.length !== w * h) throw new Error(`深度サイズ不一致 ${w}x${h}`);
     st.inv = u16; uploadInv(u16, w, h); computeRange();
-    m.downloaded = true;
     p.cached[m.key] = true; refreshBadges(st.idx);
     if (!st.focusPx) st.focusPx = [st.w >> 1, Math.round(st.h * 0.45)];
     st.focus = invAt(...st.focusPx);
     $("#save").disabled = false; $("#auto").disabled = false;
     busy(null); updateStatus(); syncLayers(); render();
   } catch (e) {
-    if (tok === st.token) {
+    if (tok === st.token && !controller.signal.aborted) {
       busy(null);
       console.error(e);
-      $("#status").textContent = "深度を計算できませんでした";
-      toast("深度を計算できませんでした。写真を開き直すか、アプリを起動し直してください。", true);
+      st.depthFailed = true; updateStatus();
+      toast("深度を計算できませんでした。写真を開き直すと再試行できます。", true);
     }
   }
 }
 
 async function select(i) {
   if (i < 0 || i >= st.photos.length || st.exporting) return;
-  if (window.matchMedia("(max-width: 1060px)").matches) closeDrawers();
+  if (narrow()) closeDrawers();
+  finishStroke();
+  st.depthRequest?.abort();
+  st.editRead?.abort();
+  st.photo = null; st.depthFailed = false; resetViewZoom();
   st.idx = i; st.focusPx = null; st.focus = null;
   st.history = null; syncHistory();
   // 読み込みが終わるまで、前の写真の画像と深度で保存や自動レタッチができないようにする
@@ -1246,14 +1288,47 @@ async function select(i) {
   busy("画像を読み込み中");
   const img = new Image();
   img.src = `/api/image?id=${encodeURIComponent(p.id)}`;
-  await img.decode();
+  try {
+    await img.decode();
+    if (tok !== st.token) return;
+    if (Math.max(img.naturalWidth, img.naturalHeight) > gl.getParameter(gl.MAX_TEXTURE_SIZE)) {
+      throw new Error("画像が GPU の対応サイズを超えています");
+    }
+    if (gl.isContextLost()) throw new Error("GPU の接続が失われました");
+    uploadImage(img);
+  } catch (error) {
+    if (tok !== st.token) return;
+    busy(null); cv.style.display = "none";
+    $("#status").textContent = "画像を開けませんでした";
+    toast(p.name + " を開けませんでした。 " + error.message, true);
+    return;
+  }
   if (tok !== st.token) return;
   st.img = img; st.w = img.naturalWidth; st.h = img.naturalHeight;
-  uploadImage(img); blankInv(); st.inv = null;
+  cv.style.display = "block";
+  blankInv(); st.inv = null;
   st.sample = makeSample(img); st.hazeTone = Retouch.hazeTone(st.sample.rgba);
   st.thumbBase = makeThumbBase(img); renderLayers();
-  openHistory(p);
-  $("#cropBtn").disabled = false;
+  if (!st.historyByPhoto.has(p.id)) {
+    try {
+      const controller = st.editRead = new AbortController();
+      const saved = await readHistory(p, signature, controller.signal);
+      if (tok !== st.token) return;
+      if (saved) {
+        for (const { state } of saved.entries) {
+          for (const layer of state.layers) layerSerial = Math.max(layerSerial, layer.uid);
+        }
+        const state = EditHistory.current(saved).state;
+        restore(state, state.selected);
+        st.historyByPhoto.set(p.id, saved);
+      }
+    } catch (error) {
+      if (tok !== st.token) return;
+      toast("保存された編集を開けませんでした。 " + error.message, true);
+    }
+  }
+  st.photo = p; openHistory(p); syncLayers();
+  $("#cropBtn").disabled = false; $("#save").disabled = false;
   layout(); updateStatus();
   loadDepth();
 }
@@ -1282,23 +1357,29 @@ function iconButton(name, cls, label, focusKey) {
   b.dataset.focus = focusKey;
   return b;
 }
-const narrow = () => window.matchMedia("(max-width: 1060px)").matches;
 const rowOf = (layer) => $("#layerList").querySelector(`.lr[data-uid="${layer.uid}"]`);
 const groupRowOf = (group) => [...$("#layerList").querySelectorAll(".lr[data-group]")].find((r) => r.dataset.group === group);
 const focusKey = (key) => $("#layerList").querySelector(`[data-focus="${key}"]`)?.focus({ preventScroll: true });
 
+const pendingMaskUploads = new Set();
 function uploadMask(layer) {
+  pendingMaskUploads.delete(layer);
   if (!layer.tex) layer.tex = gl.createTexture();
   gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, layer.tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, layer.mask);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
 }
-function freeMask(layer) { gl.deleteTexture(layer.tex); layer.tex = null; }
+function freeMask(layer) {
+  pendingMaskUploads.delete(layer);
+  gl.deleteTexture(layer.tex);
+  layer.tex = null;
+}
+function releaseLayerTextures() { for (const layer of st.layers) freeMask(layer); }
 let layerSerial = 0;
 function newLayer(name) {
   const mask = document.createElement("canvas");
-  const scale = 512 / Math.max(st.w, st.h);
+  const scale = Math.min(1, 2048 / Math.max(st.w, st.h));
   mask.width = Math.max(1, Math.round(st.w * scale)); mask.height = Math.max(1, Math.round(st.h * scale));
   const layer = { uid: ++layerSerial, name, mask, rt: Retouch.defaults(), visible: true, group: "" };
   touchMask(layer);
@@ -1508,7 +1589,7 @@ function syncLayers() {
   $("#targetName").textContent = name;
   $("#targetName").title = st.selectedLayer ? `「${name}」の範囲だけに調整がかかります` : "写真全体に調整がかかります";
   $("#aiSelect").disabled = !st.img || !st.inv || st.segmenting;
-  $("#layerAdd").disabled = !st.img;
+  $("#layerAdd").disabled = !st.photo;
   syncMaskUI();
 }
 function commitLayers(label) { saveRt(); renderLayers(); render(); record(label); }
@@ -1557,7 +1638,7 @@ function addLayer(layer) {
   rowOf(layer)?.scrollIntoView({ block: "nearest" });
 }
 function addPaintLayer() {
-  if (!st.img) return;
+  if (!st.photo) return;
   addLayer(newLayer(nextName("手塗り")));
   setTool("paint");
 }
@@ -1571,21 +1652,15 @@ function invertLayer(src) {
 }
 function deleteLayers(layers) {
   if (!layers.length) return;
-  const photo = st.photos[st.idx], all = st.layers;
+  const photo = st.photo, all = st.layers;
   const removed = layers.map((layer) => ({ layer, at: all.indexOf(layer) })).sort((a, b) => a.at - b.at);
   if (layers.includes(st.selectedLayer)) selectLayer(null);
   for (const { layer } of removed) { all.splice(all.indexOf(layer), 1); st.selection.delete(layer); freeMask(layer); }
   commitLayers(removed.length > 1 ? `${removed.length}件のレイヤーを削除` : `${removed[0].layer.name}を削除`);
   const label = removed.length > 1 ? `${removed.length}件のレイヤーを削除しました` : `「${removed[0].layer.name}」を削除しました`;
+  const history = st.history, deletion = history && EditHistory.current(history);
   toast(label, false, { label: "元に戻す", run: () => {
-    if (st.exporting) return;
-    for (const { layer, at } of removed) {
-      if (all.some((l) => l.uid === layer.uid)) continue;  // 履歴の「元に戻す」で、もう戻っている
-      uploadMask(layer); all.splice(Math.min(at, all.length), 0, layer);
-    }
-    // 別の写真に移っていても配列は同じなので、その写真を開き直すと戻っている
-    st.layerByPhoto.set(photo.id, all);
-    if (st.layers === all) { arrange(); commitLayers("削除の取り消し"); }
+    if (st.photo === photo && st.history === history && history && EditHistory.current(history) === deletion) undo();
   } });
 }
 function groupSelected() {
@@ -1601,7 +1676,7 @@ function ungroup(layers) { layers.forEach((l) => { l.group = ""; }); arrange(); 
 function mergeBlocker(layers) {
   if (layers.length < 2) return "2つ以上のレイヤーを選んでください";
   const [first] = layers;
-  if (layers.some((l) => JSON.stringify(l.rt) !== JSON.stringify(first.rt) || l.visible !== first.visible)) return "調整値と表示状態が同じレイヤーだけ結合できます";
+  if (layers.some((l) => Retouch.ITEMS.some(([id]) => l.rt[id] !== first.rt[id]) || l.visible !== first.visible)) return "調整値と表示状態が同じレイヤーだけ結合できます";
   const at = layers.map((l) => st.layers.indexOf(l));
   if (at[at.length - 1] - at[0] + 1 !== layers.length) return "一覧で隣り合うレイヤーだけ結合できます";
   return "";
@@ -1787,7 +1862,9 @@ function paint(e) {
   c.strokeStyle = "white"; c.lineWidth = +$("#brushSize").value * layer.mask.width / r.width; c.lineCap = "round"; c.lineJoin = "round";
   c.beginPath(); c.moveTo(...(stroke.last ?? [x, y])); c.lineTo(x + .01, y); c.stroke();
   c.globalCompositeOperation = "source-over";
-  stroke.last = [x, y]; touchMask(layer); uploadMask(layer); saveRt(); render();
+  stroke.last = [x, y];
+  if (layer.snap) touchMask(layer);
+  pendingMaskUploads.add(layer); saveRt(); render();
 }
 cv.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !paintTool()) return;
@@ -1795,16 +1872,18 @@ cv.addEventListener("pointerdown", (e) => {
 });
 cv.addEventListener("pointermove", (e) => { ringAt = [e.clientX, e.clientY]; placeRing(); if (stroke.on) paint(e); });
 cv.addEventListener("pointerleave", () => { ringAt = null; placeRing(); });
-for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) cv.addEventListener(type, () => {
+function finishStroke() {
   if (!stroke.on) return;
   stroke.on = false; stroke.last = null;
   record(`${st.selectedLayer?.name ?? "レイヤー"}の範囲を編集`);
   const layer = st.selectedLayer, thumb = layer && rowOf(layer)?.querySelector(".lr-thumb");
   if (thumb) drawThumb(thumb, layer);
-});
+}
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) cv.addEventListener(type, finishStroke);
 
 // ----- 描画 -----
 function drawLayers(src, fb, vp, opts) {
+  for (const layer of pendingMaskUploads) uploadMask(layer);
   const layers = st.compare || (opts.depth ?? $("#showDepth").checked) ? [] : st.layers.filter(l => l.visible && !Retouch.isNeutral(l.rt));
   if (!layers.length) { pass2(src, fb, vp, opts); return; }
   const a = cached("layersA", src.w, src.h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
@@ -1908,7 +1987,7 @@ function cropMove(e) {
   else setCropRect(Crop.drag(d.from, p, ratio, st.w, st.h));
 }
 function startCrop() {
-  if (!st.img || st.exporting || st.cropping) return;
+  if (!st.photo || st.exporting || st.cropping) return;
   setAiPicking(false); setCompare(false); closeDrawers(); closeMenu();
   st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
   $("#cropRatio").value = "free";
@@ -1919,9 +1998,9 @@ function startCrop() {
 function endCrop(apply) {
   if (!st.cropping) return;
   if (apply) {
-    const rect = Crop.round(st.cropping.rect, st.w, st.h), p = st.photos[st.idx];
+    const rect = Crop.round(st.cropping.rect, st.w, st.h);
     st.crop = Crop.isFull(rect, st.w, st.h) ? null : rect;
-    if (p) { if (st.crop) st.cropByPhoto.set(p.id, st.crop); else st.cropByPhoto.delete(p.id); }
+    saveRt();
     record(st.crop ? "トリミング" : "トリミングを解除");
   }
   st.cropping = null; cropDrag = null;
@@ -1953,7 +2032,7 @@ function cropKey(e) {
 async function aiSegment(points) {
   const token = st.token, id = st.photos[st.idx].id;
   st.segmenting = true; setAiPicking(false); syncLayers();
-  busy("AIで領域を選択中（初回はモデルをダウンロード）");
+  busy("AIで領域を選択中");
   try {
     const response = await fetch("/api/segment", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, model: st.model, points }) });
     if (!response.ok) { const data = await response.json(); throw new Error(data.error || "選択できませんでした"); }
@@ -2001,21 +2080,15 @@ function layerKey(e) {
 }
 
 // ---------- 編集の履歴 ----------
-// 写真ごとに、アプリを開いている間だけ覚える。1 件は「操作した直後の状態」で、戻すときはその状態に置き換える。
+// 写真ごとに自動保存する。1 件は「操作した直後の状態」で、戻すときはその状態に置き換える。
 // 範囲（mask）の画像は大きいので、変わっていない間は同じ控えを使い回す
-let maskSerial = 0;
-function touchMask(layer) { layer.maskId = ++maskSerial; layer.snap = null; }
-function copyCanvas(src) {
-  const c = document.createElement("canvas"); c.width = src.width; c.height = src.height;
-  c.getContext("2d").drawImage(src, 0, 0);
-  return c;
-}
+function touchMask(layer) { layer.maskId = crypto.randomUUID(); layer.snap = null; }
 const defaultFocus = () => [st.w >> 1, Math.round(st.h * 0.45)];
 function snapshot() {
   return {
     rt: { ...st.baseRt },
     layers: st.layers.map((l) => ({ uid: l.uid, name: l.name, group: l.group, visible: l.visible, rt: { ...l.rt },
-      maskId: l.maskId, snap: (l.snap ??= copyCanvas(l.mask)) })),
+      maskId: l.maskId, snap: (l.snap ??= captureMask(l.mask)) })),
     selected: st.selectedLayer?.uid ?? 0,
     crop: st.crop && { ...st.crop }, focus: st.focusPx && [...st.focusPx],
     aperture: st.aperture, hi: st.hi,
@@ -2027,7 +2100,7 @@ const signature = (s) => JSON.stringify([s.rt, s.layers.map((l) => [l.uid, l.nam
 function record(label, key = null) {
   if (!st.history || !st.img || !label) return;
   const state = snapshot();
-  EditHistory.record(st.history, { label, key, state, sig: signature(state) }, Date.now());
+  if (EditHistory.record(st.history, { label, key, state, sig: signature(state) }, Date.now())) persistHistory(st.photo, st.history);
   syncHistory();
 }
 // 写真を開いたとき。前に開いた写真なら、ピント位置も前のままにする
@@ -2035,7 +2108,9 @@ function openHistory(p) {
   let h = st.historyByPhoto.get(p.id);
   if (h) {
     st.focusPx = EditHistory.current(h).state.focus;
-    // ボケの強さは写真をまたいで共通なので、今の値を現在の状態にする
+    const { aperture, hi } = EditHistory.current(h).state;
+    st.aperture = aperture; st.hi = hi;
+    $("#ap").value = aperture; $("#hi").value = hi; syncBokeh();
     const state = snapshot();
     EditHistory.rebase(h, state, signature(state));
   } else {
@@ -2058,26 +2133,25 @@ function restore(s, target) {
     let layer = old.get(saved.uid);
     old.delete(saved.uid);
     const same = layer && layer.maskId === saved.maskId;
-    if (!layer) layer = { uid: saved.uid, mask: copyCanvas(saved.snap), tex: null };
+    if (!layer) layer = { uid: saved.uid, mask: maskCanvas(saved.snap), tex: null };
     else if (!same) {
+      layer.mask.width = saved.snap.width; layer.mask.height = saved.snap.height;
       const c = layer.mask.getContext("2d");
-      c.clearRect(0, 0, layer.mask.width, layer.mask.height); c.drawImage(saved.snap, 0, 0);
+      putMask(c, saved.snap);
     }
-    Object.assign(layer, { name: saved.name, group: saved.group, visible: saved.visible, rt: { ...saved.rt }, maskId: saved.maskId, snap: saved.snap });
+    Object.assign(layer, { name: saved.name, group: saved.group, visible: saved.visible, rt: { ...Retouch.defaults(), ...saved.rt }, maskId: saved.maskId, snap: saved.snap });
     if (!same || !layer.tex) uploadMask(layer);
     return layer;
   });
   for (const layer of old.values()) freeMask(layer);
   st.layers.splice(0, st.layers.length, ...next);  // 写真ごとの保存先と同じ配列のまま、中身を入れ替える
-  st.baseRt = { ...s.rt };
+  st.baseRt = { ...Retouch.defaults(), ...s.rt };
   st.selectedLayer = next.find((l) => l.uid === target) ?? null;
   st.rt = st.selectedLayer ? st.selectedLayer.rt : st.baseRt;
   st.selection = new Set(st.selectedLayer ? [st.selectedLayer] : []);
   st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
   $("#rtNotes").textContent = "";
-  const p = st.photos[st.idx];
   st.crop = s.crop && { ...s.crop };
-  if (st.crop) st.cropByPhoto.set(p.id, st.crop); else st.cropByPhoto.delete(p.id);
   st.aperture = s.aperture; st.hi = s.hi;
   $("#ap").value = s.aperture; $("#hi").value = s.hi; syncBokeh();
   st.focusPx = s.focus && [...s.focus];
@@ -2094,7 +2168,7 @@ function goHistory(index) {
   const target = changed.state.selected;
   const { state, label } = EditHistory.go(h, index);
   restore(state, target);
-  syncHistory();
+  persistHistory(st.photo, st.history); syncHistory();
   toast(index === from - 1 ? `元に戻しました · ${changed.label}`
     : index === from + 1 ? `やり直しました · ${label}` : `履歴を移動しました · ${label}`);
 }
@@ -2121,23 +2195,26 @@ $("#redo").onclick = redo;
 $("#historyBtn").onclick = openHistoryMenu;
 
 // ---------- レタッチ ----------
-// 写真ごとの値は、アプリを開いている間だけ覚えておく（元の写真ファイルは変えない。保存した画像にだけ反映される）
+// 写真ごとの編集中の値を保持する。履歴の書き込みは編集が確定したときに行う。
 function loadRt(p) {
-  st.baseRt = { ...Retouch.defaults(), ...(st.rtByPhoto.get(p.id) ?? {}) };
-  st.layers = st.layerByPhoto.get(p.id) ?? [];
+  const saved = st.editsByPhoto.get(p.id);
+  releaseLayerTextures();
+  st.baseRt = { ...Retouch.defaults(), ...saved?.base };
+  st.layers = saved?.layers ?? [];
+  for (const layer of st.layers) uploadMask(layer);
   st.selectedLayer = null; st.rt = st.baseRt;
   st.selection = new Set(); st.collapsed = new Set(); st.thumbBase = null;
   st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
   closeMenu(); endCrop(false); setAiPicking(false);
-  st.crop = st.cropByPhoto.get(p.id) ?? null;
+  st.crop = saved?.crop ?? null;
   $("#rtNotes").textContent = "";
   syncPanel(); renderLayers();
 }
 function saveRt() {
   const p = st.photos[st.idx];
   if (st.selectedLayer) st.selectedLayer.rt = st.rt;
-  else { st.baseRt = st.rt; if (p) st.rtByPhoto.set(p.id, { ...st.rt }); }
-  if (p) st.layerByPhoto.set(p.id, st.layers);
+  else st.baseRt = st.rt;
+  if (p) st.editsByPhoto.set(p.id, { base: { ...st.baseRt }, layers: st.layers, crop: st.crop });
 }
 function buildPanel() {
   const body = $("#rtBody");
@@ -2257,10 +2334,13 @@ function setCompare(on) {
 
 // ---------- 保存（フル解像度をタイル描画） ----------
 async function save() {
-  const p = st.photos[st.idx]; if (!p || !st.inv || st.exporting) return;
+  const p = st.photo; if (!p || !st.img || st.exporting) return;
+  if (st.segmenting) return toast("AI 選択の完了後に保存してください", true);
   if (st.cropping) return toast("トリミングを適用するかキャンセルしてから保存してください", true);
   setCompare(false);
   // 書き出し中は操作できないようにする（途中で値や写真が変わると、タイルごとに違う内容になる）
+  let finishExport;
+  st.exportCompletion = new Promise((resolve) => { finishExport = resolve; });
   st.exporting = true; document.body.inert = true;
   $("#save").disabled = true; busy("フル解像度で書き出し中");
   try {
@@ -2275,31 +2355,43 @@ async function save() {
     toast("保存できませんでした。" + e.message, true);
   } finally {
     st.exporting = false; document.body.inert = false;
-    busy(null); $("#save").disabled = false; render();
+    st.exportCompletion = null; finishExport();
+    busy(null); $("#save").disabled = !st.img; render();
+    const pending = st.pendingList;
+    st.pendingList = null;
+    if (pending) applyState(pending);
   }
 }
 
 async function exportPhoto(p) {
   await new Promise((r) => setTimeout(r, 30));
   const W = st.w, H = st.h, T = 256;
-  const t1 = makeTarget(W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
-  const t2 = makeTarget(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
-  // GPU のタイムアウト（Windows の TDR）を避けるため小さいタイルに分けて描く
-  const tiles = [];
-  for (let y = 0; y < H; y += T) for (let x = 0; x < W; x += T) tiles.push([x, y, Math.min(T, W - x), Math.min(T, H - y)]);
-  tilePass(W, H);
-  const t0 = performance.now();
-  for (let i = 0; i < tiles.length; i++) {
-    pass1(W, H, t1, tiles[i], EXPORT); gl.finish();
-    if (i % 16 === 15) { busy(`書き出し中 ${Math.round(i / tiles.length * 90)}%`); await new Promise((r) => setTimeout(r, 0)); }
+  if (gl.isContextLost()) throw new Error("GPU の接続が失われました");
+  let t1, t2;
+  let px;
+  try {
+    t1 = makeTarget(W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+    t2 = makeTarget(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+    // GPU のタイムアウト（Windows の TDR）を避けるため小さいタイルに分けて描く
+    const tiles = [];
+    for (let y = 0; y < H; y += T) for (let x = 0; x < W; x += T) tiles.push([x, y, Math.min(T, W - x), Math.min(T, H - y)]);
+    tilePass(W, H);
+    const t0 = performance.now();
+    for (let i = 0; i < tiles.length; i++) {
+      pass1(W, H, t1, tiles[i], EXPORT); gl.finish();
+      if (i % 16 === 15) { busy(`書き出し中 ${Math.round(i / tiles.length * 90)}%`); await new Promise((r) => setTimeout(r, 0)); }
+    }
+    for (const vp of tiles) drawLayers(t1, t2.fb, vp, EXPORT);
+    console.log(`export render ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+    px = new Uint8Array(W * H * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t2.fb);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw new Error("GPU の書き出しに失敗しました");
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    t1?.free(); t2?.free();
   }
-  for (const vp of tiles) drawLayers(t1, t2.fb, vp, EXPORT);
-  console.log(`export render ${((performance.now() - t0) / 1000).toFixed(1)}s`);
-  const px = new Uint8Array(W * H * 4);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, t2.fb);
-  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
-  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-  t1.free(); t2.free();
   // GL は下から上の行順なので上下反転して ImageData へ
   const out = new ImageData(W, H), row = W * 4;
   for (let y = 0; y < H; y++) out.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
@@ -2311,9 +2403,9 @@ async function exportPhoto(p) {
 }
 
 // ---------- 一覧 ----------
-function refreshBadges(i) {
-  const el = document.querySelectorAll("#list .item")[i]; if (!el) return;
-  el.querySelectorAll(".badge").forEach((b) => {
+function refreshBadges(i, row = $("#list").children[i]?.firstElementChild) {
+  if (!row) return;
+  row.querySelectorAll(".badge").forEach((b) => {
     const on = !!st.photos[i].cached[b.dataset.k];
     const m = st.models.find((x) => x.key === b.dataset.k);
     b.classList.toggle("on", on);
@@ -2327,9 +2419,13 @@ function showEmpty(on) {
   document.querySelectorAll("#rtBody input").forEach((i) => { i.disabled = on; });
   $("#hold").disabled = on; $("#rtReset").disabled = on;
   if (on) {
+    closeMenu();
     endCrop(false); st.crop = null; $("#cropBtn").disabled = true;
     st.history = null; syncHistory();
-    st.token++; st.img = null; st.idx = -1; st.inv = null; st.w = 0; st.sample = null;
+    st.depthRequest?.abort();
+    st.editRead?.abort();
+    st.token++; st.photo = null; st.img = null; st.idx = -1; st.inv = null; st.w = 0; st.sample = null;
+    releaseLayerTextures();
     st.layers = []; st.selectedLayer = null; st.selection = new Set(); st.baseRt = st.rt = Retouch.defaults(); st.thumbBase = null;
     setAiPicking(false); renderLayers(); syncPanel();
     $("#save").disabled = true; $("#auto").disabled = true; $("#mark").style.display = "none"; busy(null);
@@ -2340,15 +2436,22 @@ const shortPath = (p) => p.length > 34 ? "…" + p.slice(-33) : p;
 
 // サーバーの状態（写真一覧・読み込み元・保存先）を画面に反映
 function applyState(j, reloadList = true) {
+  if (st.exporting && reloadList) { st.pendingList = j; return; }
+  if (j.theme) applyTheme(j.theme);
   st.outDir = j.out_dir;
   setModels(j.models);
   $("#outDirPath").textContent = shortPath(j.out_dir);
   $("#outDir").title = `保存先: ${j.out_dir}（クリックで変更）`;
   if (!reloadList) return;
-  st.photos = j.photos;
+  const ids = new Set(j.photos.map((p) => p.id));
+  for (const states of [st.editsByPhoto, st.historyByPhoto]) {
+    for (const id of states.keys()) if (!ids.has(id)) states.delete(id);
+  }
+  const previous = new Map(st.photos.map((p) => [p.id, p]));
+  st.photos = j.photos.map((p) => Object.assign(previous.get(p.id) ?? {}, p));
   showListInfo(j.source);
-  const list = $("#list"); list.innerHTML = "";
-  j.photos.forEach((p, i) => {
+  const list = $("#list"), rows = document.createDocumentFragment();
+  st.photos.forEach((p, i) => {
     const d = document.createElement("button"); d.type = "button"; d.className = "item nav-item"; d.title = p.path;
     const img = document.createElement("img");
     img.loading = "lazy"; img.src = `/api/thumb?id=${encodeURIComponent(p.id)}`; img.alt = "";
@@ -2366,8 +2469,9 @@ function applyState(j, reloadList = true) {
     remove.onclick = () => removePhoto(p.id);
     const row = el("div", "item-row");
     row.append(d, remove);
-    list.appendChild(row); refreshBadges(i);
+    rows.appendChild(row); refreshBadges(i, d);
   });
+  list.replaceChildren(rows);
   showEmpty(!j.photos.length);
   // 追加したときは、サーバーが指定した写真（j.selected）を選ぶ
   if (j.photos.length) select(Math.max(0, j.photos.findIndex((p) => p.id === j.selected)));
@@ -2379,14 +2483,17 @@ function showListInfo(src) {
   $("#listCount").textContent = n;
   $("#listCount").hidden = !n;
 }
-// 一覧から外すだけで、写真のファイルは消さない。レタッチなどは写真の ID ごとに残るので、
-// アプリを開いている間は、追加し直せば元どおりになる
+// 一覧から外す前に自動保存を終える。元画像と保存済みの編集状態は残る。
 const removePhoto = (id) => guarded(async () => {
   if (st.exporting) return;
+  if (st.photo?.id === id) finishStroke();
+  await editWrites.get(id);
   const j = await post("/api/remove-photo", { id });
+  if (st.exporting) { st.pendingList = j; return; }
   const i = st.photos.findIndex((p) => p.id === id);
   if (i < 0) return;
   const row = $("#list").children[i], hadFocus = row.contains(document.activeElement);
+  st.editsByPhoto.delete(id); st.historyByPhoto.delete(id);
   const [removed] = st.photos.splice(i, 1);
   row.remove();
   showListInfo(j.source);
@@ -2427,6 +2534,8 @@ const pickFolder = () => guarded(async () => {
   const p = native() ? await native().pick_folder(null) : askPaths("フォルダのパス")[0];
   if (!p) return;
   busy("フォルダを読み込み中");
+  finishStroke();
+  while (editWrites.size) await Promise.all(editWrites.values());
   const j = await post("/api/open-folder", { path: p });
   busy(null); applyState(j);
 });
@@ -2463,8 +2572,36 @@ window.addEventListener("drop", (e) => {
   e.preventDefault(); showDrop(false);
   if (!native()) toast("ドラッグ&ドロップはアプリ版で使えます。ブラウザでは「写真を開く」から選んでください。");
 });
-async function loadState() {
-  applyState(await (await fetch("/api/state")).json());
+const loadState = () => guarded(async () => {
+  const response = await fetch("/api/state");
+  if (!response.ok) throw new Error("写真一覧を読み込めませんでした");
+  applyState(await response.json());
+});
+
+// 起動時に一度、GitHub に新しい版があるかを調べる。調べられないときは何も出さない
+async function checkUpdate() {
+  try {
+    const response = await fetch("/api/update");
+    const { current, latest } = await response.json();
+    if (latest) showUpdate(current, latest);
+  } catch { /* 確認できなくてもアプリは使える */ }
+}
+function showUpdate(current, latest) {
+  const note = document.createElement("div");
+  note.className = "update-note";
+  note.setAttribute("role", "status");
+  const text = document.createElement("span");
+  text.textContent = `新しい版 ${latest} があります（今の版は ${current}）`;
+  const row = document.createElement("div");
+  const button = (label, run) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn-ghost"; b.textContent = label; b.onclick = run;
+    row.appendChild(b);
+  };
+  button("あとで", () => note.remove());
+  button("ダウンロードページを開く", () => guarded(async () => { await post("/api/open-release", {}); note.remove(); }));
+  note.append(text, row);
+  document.body.appendChild(note);
 }
 
 // ---------- 操作 ----------
@@ -2489,7 +2626,7 @@ function setMode(mode) {
     $("#showDepth").checked = false;
     render();
   }
-  if (editing && window.matchMedia("(max-width: 1060px)").matches) {
+  if (editing && narrow()) {
     rtPanel.classList.add("open"); scrim.classList.add("on");
     $("#rtToggle").setAttribute("aria-expanded", "true");
   }
@@ -2508,7 +2645,7 @@ $("#hi").onchange = () => record(`光のボケ ${st.hi}`, "hi");
 syncBokeh();
 $("#showDepth").onchange = render;
 $("#save").onclick = save;
-$("#reveal").onclick = () => fetch("/api/reveal" + (st.lastSaved ? `?path=${encodeURIComponent(st.lastSaved)}` : ""), { method: "POST" });
+$("#reveal").onclick = () => guarded(() => post("/api/reveal" + (st.lastSaved ? `?path=${encodeURIComponent(st.lastSaved)}` : ""), {}));
 cv.addEventListener("click", (e) => {
   if (!st.inv) return;
   const r = cv.getBoundingClientRect();
@@ -2542,6 +2679,7 @@ syncPanel();
 setBrushSize($("#brushSize").value);
 renderLayers();
 loadState();
+checkUpdate();
 </script>
 </body>
 </html>

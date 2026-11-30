@@ -3,7 +3,12 @@
 ; PyTorch は GPU ごとに違って大きいので同梱しない。アプリのファイルを置いてから install.ps1 を実行し、
 ; この PC に合うものをダウンロードする。管理者権限は使わず、ユーザーごとに入れる。
 ;
+; 画面はアプリと同じ見た目の wizard\（WPF）が出す。ダブルクリックで起動した exe は wizard を取り出して実行し、
+; wizard が同じ exe を /S /FILESONLY で呼んでファイルを置いてから、install.ps1 を実行する。
+; アンインストーラも同じで、wizard が一時フォルダのアンインストーラを /S _?=インストール先 で呼んで削除する。
+;
 ; 引数: /S（画面を出さない） /NODESKTOP（デスクトップにショートカットを作らない）
+;       /FILESONLY（/S と一緒に使う。ファイルの配置と登録だけをする。wizard 用）
 
 Unicode True
 !include "MUI2.nsh"
@@ -26,7 +31,7 @@ OutFile "..\dist\ShadowDepth-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\${ID}"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-ShowInstDetails show
+ReserveFile "..\dist\wizard\ShadowDepthSetup.exe" ; 起動してすぐ取り出すので、圧縮データの先頭に置く
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1041 "ProductName" "${NAME}"
@@ -37,23 +42,9 @@ VIAddVersionKey /LANG=1041 "LegalCopyright" "${NAME} contributors"
 
 !define MUI_ICON "..\shadowdepth\shadowdepth.ico"
 !define MUI_UNICON "..\shadowdepth\shadowdepth.ico"
-!define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "ShadowDepth をこの PC にインストールします。$\r$\n$\r$\n\
-途中で黒いウィンドウが開き、この PC の GPU に合う部品（PyTorch）と深度推定のモデルを\
-ダウンロードします。数 GB の通信と空き容量が必要で、時間がかかります。$\r$\n$\r$\n\
-黒いウィンドウは、終わるまで閉じないでください。"
-!define MUI_FINISHPAGE_RUN
-!define MUI_FINISHPAGE_RUN_FUNCTION LaunchApp
-!define MUI_FINISHPAGE_RUN_TEXT "ShadowDepth を起動する"
 
-!insertmacro MUI_PAGE_WELCOME
-!if /FileExists "..\LICENSE"
-  !insertmacro MUI_PAGE_LICENSE "..\LICENSE"
-!endif
-!insertmacro MUI_PAGE_COMPONENTS
+; 画面は wizard が出すので、ここは /S の実行に必要な分だけ
 !insertmacro MUI_PAGE_INSTFILES
-!insertmacro MUI_PAGE_FINISH
-!insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Japanese"
 
@@ -73,6 +64,25 @@ FunctionEnd
 !insertmacro WaitForAppToClose ""
 !insertmacro WaitForAppToClose "un."
 
+!macro ProtectOutput UN
+Function ${UN}ProtectOutput
+  ; 以前のバージョンで管理フォルダに保存している場合は、ファイルを移すまで削除を止める。
+  ; -Command の中の二重引用符は PowerShell に渡る前に消えるので、文字列は単一引用符で書く
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_INSTALL_DIR", w "$INSTDIR")'
+  nsExec::Exec `"${POWERSHELL}" -NoProfile -NonInteractive -Command "$$root = $$env:SD_INSTALL_DIR; $$settings = Join-Path $$root 'cache\settings.json'; if (Test-Path -LiteralPath $$settings) { try { $$dest = (Get-Content -Raw -LiteralPath $$settings -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).out_dir; if ($$dest) { $$dest = [IO.Path]::GetFullPath($$dest).TrimEnd([char]92); foreach ($$name in @('cache', 'shadowdepth', 'installer', '.venv')) { $$dir = Join-Path $$root $$name; if ($$dest.Equals($$dir, [StringComparison]::OrdinalIgnoreCase) -or $$dest.StartsWith($$dir + [char]92, [StringComparison]::OrdinalIgnoreCase)) { exit 1 } } } } catch { exit 2 } }; exit 0"`
+  Pop $0
+  ${If} $0 == 2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "保存先の設定を読み込めませんでした。そのまま続行します。" /SD IDOK
+  ${ElseIf} $0 != 0
+    MessageBox MB_OK|MB_ICONSTOP "保存先を確認してください。ShadowDepth の管理フォルダに書き出した画像がある場合は移動し、アプリで別の保存先を選んでからやり直してください。" /SD IDOK
+    SetErrorLevel 5
+    Abort
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro ProtectOutput ""
+!insertmacro ProtectOutput "un."
+
 Section "ShadowDepth 本体" SecMain
   SectionIn RO
   ; 空でないのに目印の無いフォルダ（利用者の別のフォルダ）には入れない
@@ -84,6 +94,7 @@ Section "ShadowDepth 本体" SecMain
       Abort
     ${EndIf}
   ${Else}
+    Call ProtectOutput
     ; 更新のときは、古いプログラムのファイルを残さない（.venv と cache は残る）
     RMDir /r "$INSTDIR\shadowdepth"
     RMDir /r "$INSTDIR\installer"
@@ -127,15 +138,17 @@ Section "-setup"
   ${IfNot} ${SectionIsSelected} ${SecDesktop}
     StrCpy $1 "-NoDesktop"
   ${EndIf}
-  ; 失敗したときに理由を読めるように、画面があるときは黒いウィンドウを閉じずに待つ
-  StrCpy $2 ""
-  ${IfNot} ${Silent}
-    StrCpy $2 "-PauseOnError"
-  ${EndIf}
   CreateShortcut "${REPAIR_LINK}" "$INSTDIR\install.cmd" "$1" "$INSTDIR\shadowdepth\shadowdepth.ico"
 
-  DetailPrint "黒いウィンドウで必要な部品を導入しています。終わるまでお待ちください…"
-  ExecWait '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\install.ps1" $1 $2' $0
+  ; wizard は、このあとの部品の導入を自分で実行して、進み具合を画面に出す
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/FILESONLY" $2
+  ${IfNot} ${Errors}
+    Return
+  ${EndIf}
+  DetailPrint "必要な部品を導入しています。終わるまでお待ちください…"
+  ExecWait '"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\install.ps1" $1' $0
   ${If} $0 != 0
     DetailPrint "部品の導入に失敗しました（終了コード $0）"
     MessageBox MB_OK|MB_ICONSTOP "必要な部品の導入に失敗しました。$\r$\n$\r$\n\
@@ -151,12 +164,34 @@ Section "-setup"
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" "$0"
 SectionEnd
 
-!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "アプリ本体と、この PC の GPU に合う部品を入れます。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "スタートメニューに加えて、デスクトップにもショートカットを作ります。"
-!insertmacro MUI_FUNCTION_DESCRIPTION_END
+; ダブルクリックで起動したときは、画面を wizard に任せて、終わったら同じ終了コードで終わる
+Function RunWizard
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\ShadowDepthSetup.exe" "..\dist\wizard\ShadowDepthSetup.exe"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_SETUP_EXE", w "$EXEPATH")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_SETUP_DIR", w "$INSTDIR")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_SETUP_VERSION", w "${VERSION}")'
+  StrCpy $1 ""
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/NODESKTOP" $2
+  ${IfNot} ${Errors}
+    StrCpy $1 "--no-desktop"
+  ${EndIf}
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\ShadowDepthSetup.exe" $1' $0
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONSTOP "インストーラの画面を起動できませんでした。"
+    StrCpy $0 2
+  ${EndIf}
+  SetErrorLevel $0
+FunctionEnd
 
 Function .onInit
+  ${IfNot} ${Silent}
+    Call RunWizard
+    Quit
+  ${EndIf}
   Call WaitForAppToClose
   ${GetParameters} $0
   ClearErrors
@@ -166,8 +201,21 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
-Function LaunchApp
-  ExecShell "" "$INSTDIR\ShadowDepth.lnk"
+; アンインストールの画面も wizard に任せる。$EXEPATH は、NSIS が一時フォルダに複製したアンインストーラ
+Function un.RunWizard
+  InitPluginsDir
+  SetOutPath "$TEMP" ; インストール先を作業フォルダにしたままだと、フォルダが消せない
+  File "/oname=$PLUGINSDIR\ShadowDepthSetup.exe" "..\dist\wizard\ShadowDepthSetup.exe"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_SETUP_EXE", w "$EXEPATH")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_SETUP_DIR", w "$INSTDIR")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "SD_SETUP_VERSION", w "${VERSION}")'
+  ClearErrors
+  ExecWait '"$PLUGINSDIR\ShadowDepthSetup.exe" --uninstall' $0
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONSTOP "アンインストールの画面を起動できませんでした。"
+    StrCpy $0 2
+  ${EndIf}
+  SetErrorLevel $0
 FunctionEnd
 
 Function un.onInit
@@ -177,7 +225,12 @@ Function un.onInit
     SetErrorLevel 4
     Abort
   ${EndIf}
+  ${IfNot} ${Silent}
+    Call un.RunWizard
+    Quit
+  ${EndIf}
   Call un.WaitForAppToClose
+  Call un.ProtectOutput
 FunctionEnd
 
 ; ショートカットは、このインストール先を指しているものだけ消す（別の場所の ShadowDepth のものは残す）

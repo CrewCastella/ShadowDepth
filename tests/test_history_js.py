@@ -15,6 +15,11 @@ class HistoryJsTest(unittest.TestCase):
                            encoding="utf-8", timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
+    def test_edit_storage(self):
+        r = subprocess.run(["node", str(ROOT / "tests" / "edit_storage_test.js")], capture_output=True,
+                           encoding="utf-8", timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

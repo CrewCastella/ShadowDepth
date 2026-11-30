@@ -1,0 +1,491 @@
+<!--
+  インストーラとアンインストーラの画面。見た目はアプリ本体（shadowdepth/static/index.html）に合わせる。
+  色は Wizard.cs の Palette が DynamicResource に入れる。
+-->
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ShadowDepth セットアップ" Width="940" Height="640" MinWidth="820" MinHeight="580"
+        WindowStartupLocation="CenterScreen" Language="ja-JP" UseLayoutRounding="True" SnapsToDevicePixels="True"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Ink}" FontSize="13"
+        FontFamily="Segoe UI Variable Text, Segoe UI, Noto Sans JP, Yu Gothic UI, Meiryo">
+  <Window.Resources>
+
+    <Style x:Key="FocusRing">
+      <Setter Property="Control.Template">
+        <Setter.Value>
+          <ControlTemplate>
+            <Border Margin="-4" CornerRadius="9" BorderThickness="2" BorderBrush="{DynamicResource Brand}"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Ghost" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource InkSoft}"/>
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+      <Setter Property="MinHeight" Value="36"/>
+      <Setter Property="MinWidth" Value="92"/>
+      <Setter Property="Padding" Value="16,0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="box" CornerRadius="6" BorderThickness="1" Background="{TemplateBinding Background}"
+                    BorderBrush="{TemplateBinding BorderBrush}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="box" Property="Background" Value="{DynamicResource Field}"/>
+                <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource InkFaint}"/>
+                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Ghost}">
+      <Setter Property="Foreground" Value="{DynamicResource OnPrimary}"/>
+      <Setter Property="Background" Value="{DynamicResource Primary}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="MinWidth" Value="128"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="box" CornerRadius="6" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="box" Property="Background" Value="{DynamicResource PrimaryHover}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- アプリの .chip と同じ、オンにすると ✓ が付くボタン -->
+    <Style x:Key="Chip" TargetType="CheckBox">
+      <Setter Property="Foreground" Value="{DynamicResource InkFaint}"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="box" CornerRadius="6" BorderThickness="1" MinHeight="34" Padding="14,0"
+                    Background="{DynamicResource Surface}" BorderBrush="{DynamicResource LineStrong}">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock x:Name="tick" Text="✓" Margin="0,0,7,0" FontSize="11" VerticalAlignment="Center"
+                           Foreground="{DynamicResource Accent}" Visibility="Collapsed"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource InkFaint}"/>
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="box" Property="Background" Value="{DynamicResource BrandSoft}"/>
+                <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Brand}"/>
+                <Setter TargetName="tick" Property="Visibility" Value="Visible"/>
+                <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- アプリの .set-group / .rt-group と同じカード -->
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+    </Style>
+    <Style x:Key="CardHead" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Surface2}"/>
+      <Setter Property="CornerRadius" Value="7,7,0,0"/>
+      <Setter Property="Padding" Value="14,9"/>
+    </Style>
+    <Style x:Key="CardRow" TargetType="Border">
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+      <Setter Property="BorderThickness" Value="0,1,0,0"/>
+      <Setter Property="Padding" Value="14,10"/>
+    </Style>
+    <!-- アプリの .floating（上のバーと下の操作欄） -->
+    <Style x:Key="Floating" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource LineStrong}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+    </Style>
+
+    <Style x:Key="Eyebrow" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="{DynamicResource InkFaint}"/>
+    </Style>
+    <Style x:Key="Body" TargetType="TextBlock">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="Foreground" Value="{DynamicResource InkSoft}"/>
+      <Setter Property="FontSize" Value="12.5"/>
+      <Setter Property="LineHeight" Value="20"/>
+    </Style>
+    <Style x:Key="RowTitle" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="RowSub" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="11.5"/>
+      <Setter Property="Margin" Value="0,2,0,0"/>
+      <Setter Property="Foreground" Value="{DynamicResource InkFaint}"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+
+    <Style x:Key="TextArea" TargetType="TextBox">
+      <Setter Property="IsReadOnly" Value="True"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource InkSoft}"/>
+      <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+      <Setter Property="Padding" Value="10,8"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="SelectionBrush" Value="{DynamicResource Brand}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- 細いスクロールバー -->
+    <Style x:Key="ScrollThumb" TargetType="Thumb">
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Thumb">
+            <Border Margin="2" CornerRadius="3" Background="{DynamicResource Surface3}"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="ScrollPage" TargetType="RepeatButton">
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RepeatButton">
+            <Border Background="Transparent"/>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="ScrollBar">
+      <Setter Property="Width" Value="10"/>
+      <Setter Property="MinWidth" Value="10"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ScrollBar">
+            <Track x:Name="PART_Track" IsDirectionReversed="True">
+              <Track.DecreaseRepeatButton>
+                <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageUpCommand"/>
+              </Track.DecreaseRepeatButton>
+              <Track.Thumb>
+                <Thumb Style="{StaticResource ScrollThumb}"/>
+              </Track.Thumb>
+              <Track.IncreaseRepeatButton>
+                <RepeatButton Style="{StaticResource ScrollPage}" Command="ScrollBar.PageDownCommand"/>
+              </Track.IncreaseRepeatButton>
+            </Track>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid x:Name="Shell">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="236"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
+
+      <!-- 左: タイトルと手順 -->
+      <Border Background="{DynamicResource BgElev}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="18,18,18,18">
+            <!-- shadowdepth.ico と同じ絵柄 -->
+            <Viewbox Width="38" Height="38" VerticalAlignment="Center">
+              <Canvas Width="480" Height="480">
+                <Rectangle Width="480" Height="480" RadiusX="110" RadiusY="110" Fill="#1C1E28"/>
+                <Canvas Opacity="0.59">
+                  <Ellipse Canvas.Left="64" Canvas.Top="64" Width="140" Height="140" Fill="#FFD68C"/>
+                  <Ellipse Canvas.Left="264" Canvas.Top="54" Width="100" Height="100" Fill="#FFAAC8"/>
+                  <Ellipse Canvas.Left="284" Canvas.Top="204" Width="160" Height="160" Fill="#8CBEFF"/>
+                  <Ellipse Canvas.Left="79" Canvas.Top="299" Width="90" Height="90" Fill="#C8FFD2"/>
+                </Canvas>
+                <Ellipse Canvas.Left="160" Canvas.Top="160" Width="160" Height="160" Stroke="#FFFFFF" StrokeThickness="22"/>
+                <Ellipse Canvas.Left="224" Canvas.Top="224" Width="32" Height="32" Fill="#FFFFFF"/>
+              </Canvas>
+            </Viewbox>
+            <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+              <TextBlock FontFamily="Bahnschrift, Segoe UI" FontSize="24"><Run Text="Shadow" FontWeight="Light"/><Run Text="Depth" FontWeight="Bold"/></TextBlock>
+              <TextBlock Text="Refocus &amp; Retouch" FontSize="11" Foreground="{DynamicResource InkFaint}"/>
+            </StackPanel>
+          </StackPanel>
+
+          <Border DockPanel.Dock="Bottom" Margin="14,0" Padding="4,12,4,16" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+            <TextBlock x:Name="VersionText" Style="{StaticResource Eyebrow}"/>
+          </Border>
+
+          <StackPanel>
+            <Border Margin="14,0" Padding="4,12,4,8" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+              <TextBlock x:Name="StepHead" Text="セットアップ" Style="{StaticResource Eyebrow}"/>
+            </Border>
+            <StackPanel x:Name="StepList" Margin="10,0"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <!-- 右: 内容 -->
+      <Grid Grid.Column="1" Margin="28,16,28,16">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource Floating}" Padding="18,12">
+          <StackPanel>
+            <TextBlock x:Name="PageTitle" FontSize="15" FontWeight="SemiBold"
+                       FontFamily="Segoe UI Variable Display, Segoe UI, Noto Sans JP, Yu Gothic UI, Meiryo"/>
+            <TextBlock x:Name="PageSub" FontSize="11.5" Margin="0,2,0,0" Foreground="{DynamicResource InkFaint}" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="0,16">
+
+          <!-- 1. ようこそ -->
+          <ScrollViewer x:Name="PageWelcome" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <Border Style="{StaticResource CardHead}">
+                    <TextBlock Text="インストールする内容" Style="{StaticResource Eyebrow}"/>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock Text="ShadowDepth 本体" Style="{StaticResource RowTitle}"/>
+                      <TextBlock Text="写真にあとからピントを合わせて、レタッチするアプリです。" Style="{StaticResource RowSub}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock Text="この PC の GPU に合う部品（PyTorch）" Style="{StaticResource RowTitle}"/>
+                      <TextBlock Text="GPU を調べて、合うものを自動で選びます。" Style="{StaticResource RowSub}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock Text="深度推定と被写体選択のモデル" Style="{StaticResource RowTitle}"/>
+                      <TextBlock Text="ピント合わせと、AI での範囲選択に使います。" Style="{StaticResource RowSub}"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+              <Border Margin="0,16,0,0" Padding="12,2,0,2" BorderThickness="2,0,0,0" BorderBrush="{DynamicResource Brand}">
+                <TextBlock Style="{StaticResource Body}"
+                           Text="数 GB の通信と空き容量が必要で、時間がかかります。管理者権限は使わず、このユーザーだけにインストールします。"/>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- 2. ライセンス -->
+          <Border x:Name="PageLicense" Style="{StaticResource Card}" Visibility="Collapsed" Padding="4">
+            <TextBox x:Name="LicenseText" Style="{StaticResource TextArea}" FontSize="12.5" AutomationProperties.Name="ライセンス"/>
+          </Border>
+
+          <!-- 3. オプション -->
+          <ScrollViewer x:Name="PageOptions" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <Border Style="{StaticResource CardHead}">
+                    <TextBlock Text="ショートカット" Style="{StaticResource Eyebrow}"/>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <CheckBox x:Name="DesktopCheck" Style="{StaticResource Chip}" Content="デスクトップにショートカットを作る" IsChecked="True"/>
+                      <TextBlock Text="スタートメニューには、いつも作ります。" Style="{StaticResource RowSub}" Margin="0,8,0,0"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                <StackPanel>
+                  <Border Style="{StaticResource CardHead}">
+                    <TextBlock Text="インストール先" Style="{StaticResource Eyebrow}"/>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock x:Name="DirText" FontSize="12.5" TextWrapping="Wrap"/>
+                      <TextBlock x:Name="DirNote" Style="{StaticResource RowSub}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- アンインストールの確認 -->
+          <ScrollViewer x:Name="PageRemove" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <Border Style="{StaticResource CardHead}">
+                    <TextBlock Text="消えるもの" Style="{StaticResource Eyebrow}"/>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock Text="アプリ本体と部品、ショートカット" Style="{StaticResource RowTitle}"/>
+                      <TextBlock x:Name="RemoveDir" Style="{StaticResource RowSub}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock Text="写真の編集内容" Style="{StaticResource RowTitle}" Foreground="{DynamicResource Error}"/>
+                      <TextBlock Text="自動保存されたレタッチ、レイヤー、トリミング、履歴は元に戻せません。残したい写真は、先にアプリで書き出してください。"
+                                 Style="{StaticResource RowSub}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <TextBlock Text="設定と深度のキャッシュ" Style="{StaticResource RowTitle}"/>
+                  </Border>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+                <StackPanel>
+                  <Border Style="{StaticResource CardHead}">
+                    <TextBlock Text="残るもの" Style="{StaticResource Eyebrow}"/>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <TextBlock Text="元の写真と、書き出した画像" Style="{StaticResource RowTitle}"/>
+                  </Border>
+                  <Border Style="{StaticResource CardRow}">
+                    <StackPanel>
+                      <TextBlock Text="ダウンロードしたモデル、uv と Python" Style="{StaticResource RowTitle}"/>
+                      <TextBlock Text="ほかのツールでも使う共通の場所にあります。消し方は README を参照してください。" Style="{StaticResource RowSub}"/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+
+          <!-- 実行中（インストールとアンインストール。失敗したときもこの画面に理由を出す） -->
+          <Grid x:Name="PageInstall" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
+              <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Border x:Name="ProgressCard" Style="{StaticResource Card}" Padding="16,14">
+              <StackPanel>
+                <DockPanel>
+                  <TextBlock x:Name="PercentText" DockPanel.Dock="Right" FontSize="11.5" VerticalAlignment="Center"
+                             Foreground="{DynamicResource InkFaint}"/>
+                  <StackPanel x:Name="Pulse" DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,9,0">
+                    <Ellipse Width="5" Height="5" Margin="0,0,3,0" Fill="{DynamicResource Brand}"/>
+                    <Ellipse Width="5" Height="5" Margin="0,0,3,0" Fill="{DynamicResource Brand}"/>
+                    <Ellipse Width="5" Height="5" Fill="{DynamicResource Brand}"/>
+                  </StackPanel>
+                  <TextBlock x:Name="StepText" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <ProgressBar x:Name="Progress" Height="4" Margin="0,12,0,0" Minimum="0" Maximum="100" AutomationProperties.Name="インストールの進み具合">
+                  <ProgressBar.Template>
+                    <ControlTemplate TargetType="ProgressBar">
+                      <Grid>
+                        <Border x:Name="PART_Track" CornerRadius="2" Background="{DynamicResource Surface3}"/>
+                        <Border x:Name="PART_Indicator" CornerRadius="2" Background="{DynamicResource Brand}" HorizontalAlignment="Left"/>
+                      </Grid>
+                    </ControlTemplate>
+                  </ProgressBar.Template>
+                </ProgressBar>
+                <TextBlock x:Name="ProgressNote" Text="大きな部品のダウンロード中は、しばらく表示が変わらないことがあります。" Style="{StaticResource RowSub}" Margin="0,10,0,0"/>
+              </StackPanel>
+            </Border>
+            <Border x:Name="ErrorCard" Visibility="Collapsed" CornerRadius="8" BorderThickness="1" Padding="16,12"
+                    Background="{DynamicResource ErrorWash}" BorderBrush="{DynamicResource Error}">
+              <ScrollViewer MaxHeight="170" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <TextBlock x:Name="ErrorTitle" Style="{StaticResource RowTitle}" Foreground="{DynamicResource Error}"/>
+                  <TextBlock x:Name="ErrorText" Style="{StaticResource Body}" Foreground="{DynamicResource Ink}" Margin="0,4,0,0"/>
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+            <TextBlock x:Name="LogHead" Grid.Row="1" Text="詳しい記録" Style="{StaticResource Eyebrow}" Margin="4,14,0,6"/>
+            <Border x:Name="LogCard" Grid.Row="2" Style="{StaticResource Card}" Background="{DynamicResource Field}" Padding="2">
+              <TextBox x:Name="LogText" Style="{StaticResource TextArea}" FontSize="11.5" AutomationProperties.Name="詳しい記録"
+                       FontFamily="Cascadia Mono, Consolas, BIZ UDGothic, MS Gothic"
+                       TextOptions.TextRenderingMode="Grayscale"/>
+            </Border>
+          </Grid>
+
+          <!-- 5. 完了 -->
+          <Grid x:Name="PageDone" Visibility="Collapsed">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+              <Grid Width="64" Height="64">
+                <Ellipse Fill="{DynamicResource BrandSoft}" Stroke="{DynamicResource Brand}" StrokeThickness="1.5"/>
+                <Path Data="M 20,33 L 28,41 L 45,24" Stroke="{DynamicResource Accent}" StrokeThickness="3.5"
+                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+              </Grid>
+              <TextBlock x:Name="DoneTitle" Text="インストールが完了しました" FontSize="21" FontWeight="SemiBold" Margin="0,18,0,0" HorizontalAlignment="Center"/>
+              <TextBlock x:Name="DoneText" Text="スタートメニューの「ShadowDepth」からも起動できます。" Style="{StaticResource Body}" Margin="0,6,0,0" HorizontalAlignment="Center"/>
+              <CheckBox x:Name="LaunchCheck" Style="{StaticResource Chip}" Content="ShadowDepth を起動する" IsChecked="True"
+                        HorizontalAlignment="Center" Margin="0,22,0,0"/>
+              <TextBlock x:Name="DoneNote" Style="{StaticResource Body}" Margin="0,16,0,0" MaxWidth="460" TextAlignment="Center" Visibility="Collapsed"/>
+            </StackPanel>
+          </Grid>
+        </Grid>
+
+        <Border Grid.Row="2" Style="{StaticResource Floating}" Padding="12,10">
+          <DockPanel LastChildFill="False">
+            <Button x:Name="LogButton" DockPanel.Dock="Left" Style="{StaticResource Ghost}" Content="記録ファイルを開く" Visibility="Collapsed"/>
+            <Button x:Name="NextButton" DockPanel.Dock="Right" Style="{StaticResource Primary}" IsDefault="True" Margin="8,0,0,0"/>
+            <Button x:Name="BackButton" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="戻る" Margin="8,0,0,0"/>
+            <Button x:Name="CancelButton" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Content="キャンセル"/>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <!-- 中止の確認 -->
+    <Grid x:Name="Confirm" Visibility="Collapsed" Background="{DynamicResource Backdrop}">
+      <Border Style="{StaticResource Floating}" Width="420" Padding="22,20" VerticalAlignment="Center">
+        <StackPanel>
+          <TextBlock Text="インストールを中止しますか？" FontSize="16" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ConfirmText" Style="{StaticResource Body}" Margin="0,8,0,0"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button x:Name="KeepButton" Style="{StaticResource Ghost}" Content="続ける"/>
+            <Button x:Name="StopButton" Style="{StaticResource Primary}" Content="中止する" Margin="8,0,0,0"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
