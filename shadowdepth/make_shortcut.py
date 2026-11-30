@@ -49,7 +49,7 @@ $s.TargetPath = {quote(pyw)}
 $s.Arguments = {quote(arguments)}
 $s.WorkingDirectory = {quote(PROJECT)}
 $s.IconLocation = {quote(ICON)}
-$s.Description = 'ShadowDepth - VRChat 写真に後からピントを合わせる'
+$s.Description = 'ShadowDepth - VRゲームの写真に後からピントを合わせる'
 $s.Save()
 """
     subprocess.run(["powershell", "-NoProfile", "-Command", ps], check=True)
