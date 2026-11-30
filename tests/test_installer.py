@@ -1,0 +1,103 @@
+"""インストーラの GPU 判定と、入れるパッケージの指定のテスト（何もインストールしない）。"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
+import setup  # noqa: E402
+
+
+def gpu(name, vendor):
+    return {"Name": name, "PNPDeviceID": f"PCI\\VEN_{vendor}&DEV_0000&SUBSYS_00000000\\0"}
+
+
+NVIDIA, AMD, INTEL = "10DE", "1002", "8086"
+VIRTUAL = {"Name": "Virtual Desktop Monitor", "PNPDeviceID": "ROOT\\DISPLAY\\0000"}
+
+
+class ChoosePlanTest(unittest.TestCase):
+    def check(self, gpus, backend, gfx=None):
+        plan = setup.choose_plan(gpus)
+        self.assertEqual((plan.backend, plan.gfx), (backend, gfx), [g["Name"] for g in gpus])
+
+    def test_nvidia(self):
+        self.check([gpu("NVIDIA GeForce RTX 4070", NVIDIA)], "nvidia")
+        self.check([gpu("Intel(R) UHD Graphics 770", INTEL), gpu("NVIDIA GeForce RTX 3060", NVIDIA)], "nvidia")
+        self.check([gpu("AMD Radeon(TM) Graphics", AMD), gpu("NVIDIA GeForce RTX 5080", NVIDIA)], "nvidia")
+
+    def test_supported_radeon(self):
+        for name, gfx in [("AMD Radeon RX 9070 XT", "gfx1201"), ("AMD Radeon RX 9070 GRE", "gfx1201"),
+                          ("AMD Radeon AI PRO R9700", "gfx1201"), ("AMD Radeon RX 9060 XT", "gfx1200"),
+                          ("AMD Radeon RX 7900 XTX", "gfx1100"), ("AMD Radeon PRO W7900", "gfx1100"),
+                          ("AMD Radeon RX 7800 XT", "gfx1101"), ("AMD Radeon RX 7700 XT", "gfx1101")]:
+            with self.subTest(name=name):
+                self.check([VIRTUAL, gpu(name, AMD)], "amd", gfx)
+
+    def test_dedicated_radeon_wins_over_integrated(self):
+        self.check([gpu("AMD Radeon(TM) Graphics", AMD), gpu("AMD Radeon RX 9070 XT", AMD)], "amd", "gfx1201")
+
+    def test_other_radeon_gets_cpu_with_a_hint(self):
+        # 7700S はノート向けの別のチップ (gfx1102) なので、7700 XT と同じ扱いにしない
+        for name in ["AMD Radeon RX 6800 XT", "AMD Radeon RX 7600", "AMD Radeon RX 7700S", "AMD Radeon(TM) 780M"]:
+            with self.subTest(name=name):
+                self.check([gpu(name, AMD)], "cpu")
+                self.assertIn("-Backend amd -Gfx", setup.choose_plan([gpu(name, AMD)]).note)
+
+    def test_intel_arc(self):
+        for name in ["Intel(R) Arc(TM) B580 Graphics", "Intel(R) Arc(TM) A770 Graphics", "Intel(R) Arc(TM) Graphics"]:
+            with self.subTest(name=name):
+                self.check([gpu(name, INTEL)], "intel")
+
+    def test_no_supported_gpu(self):
+        self.check([gpu("Intel(R) UHD Graphics 770", INTEL)], "cpu")
+        self.check([VIRTUAL], "cpu")
+        self.check([{"Name": "Microsoft Basic Display Adapter", "PNPDeviceID": None}], "cpu")
+        self.check([], "cpu")
+
+
+class OptionsTest(unittest.TestCase):
+    def plan(self, argv, gpus):
+        return setup.resolve_plan(setup.parse_args(argv), gpus)
+
+    def test_manual_backend(self):
+        radeon = [gpu("AMD Radeon RX 9070 XT", AMD)]
+        self.assertEqual(self.plan(["--backend", "cpu"], radeon).backend, "cpu")
+        self.assertEqual(self.plan(["--backend", "amd"], radeon).gfx, "gfx1201")
+        self.assertEqual(self.plan(["--backend", "amd", "--gfx", "gfx1102"], []).gfx, "gfx1102")
+
+    def test_bad_options(self):
+        for argv in [["--backend", "amd"], ["--backend", "amd", "--gfx", "gfx1201]; evil"], ["--gfx", "gfx1201"]]:
+            with self.subTest(argv=argv), self.assertRaises(ValueError):
+                self.plan(argv, [gpu("AMD Radeon RX 6800", AMD)])
+
+    def test_torch_arguments(self):
+        self.assertEqual(setup.torch_args(setup.Plan("amd", gfx="gfx1100")),
+                         ["--index", setup.AMD_INDEX, f"torch[device-gfx1100]=={setup.AMD_TORCH}"])
+        for backend, expected in [("nvidia", "auto"), ("intel", "xpu"), ("cpu", "cpu")]:
+            self.assertEqual(setup.torch_args(setup.Plan(backend))[:2], ["--torch-backend", expected])
+
+    def test_requirements_do_not_pull_torch(self):
+        lines = (setup.ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines()
+        names = [l.strip() for l in lines if l.strip() and not l.startswith("#")]
+        self.assertFalse([n for n in names if n.lower().startswith(("torch", "timm"))], names)
+
+
+class FilesTest(unittest.TestCase):
+    def test_exe_recursive_file_patterns_stay_inside_one_folder(self):
+        # NSIS の File /r "dir\name" は、下の階層にある同じ名前のものもすべて取り込む。
+        # 手元の backup\...\thefocus が exe に入った不具合があったので、"dir\*.*" の形だけを許す
+        script = (setup.ROOT / "installer" / "TheFocus.nsi").read_text(encoding="utf-8")
+        recursive = [line.strip() for line in script.splitlines() if line.strip().startswith("File /r ")]
+        self.assertTrue(recursive)
+        for line in recursive:
+            self.assertTrue(line.endswith('\\*.*"'), line)
+
+    def test_powershell_installer_is_ascii(self):
+        # Windows PowerShell 5.1 は BOM の無い UTF-8 を読み違える
+        for name in ["install.ps1", "install.cmd"]:
+            (setup.ROOT / name).read_bytes().decode("ascii")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,87 @@
+"""MoGe-2 ViT-L で写真の逆深度を推定する。
+
+モデルの読み込みと後処理は MoGe の MoGeModel.from_pretrained / infer を、深度だけを返す形に
+書き直したもの（MIT License, Copyright (c) Microsoft Corporation. moge2/LICENSE を参照）。
+"""
+
+import os
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageOps
+
+# 半精度で計算する GPU の種類。cuda は NVIDIA と AMD (ROCm)、xpu は Intel
+AMP_DEVICES = ("cuda", "xpu")
+
+REPO = "Ruicheng/moge-2-vitl-normal"
+FILENAME = "model.pt"
+# 重みが差し替わっても結果とキャッシュが変わらないように、取得する版を固定する
+REVISION = "cb0e8bbd6b1e243589717c78e750b1ba4c093acf"
+DOWNLOAD_SIZE = "約1.3GB"
+
+
+def is_downloaded() -> bool:
+    from huggingface_hub import try_to_load_from_cache
+
+    return isinstance(try_to_load_from_cache(REPO, FILENAME, revision=REVISION), str)
+
+
+def pick_device(torch) -> str:
+    """使うデバイス。環境変数 THEFOCUS_DEVICE (cuda / xpu / cpu) で指定もできる。"""
+    forced = os.environ.get("THEFOCUS_DEVICE")
+    if forced:
+        return forced
+    if torch.cuda.is_available():
+        return "cuda"
+    if hasattr(torch, "xpu") and torch.xpu.is_available():
+        return "xpu"
+    return "cpu"
+
+
+def load_model():
+    """重みを（無ければダウンロードして）読み込み、使えるなら GPU に載せて返す。"""
+    import torch
+    from huggingface_hub import hf_hub_download
+
+    from moge2.model import MoGeModel
+
+    path = hf_hub_download(REPO, FILENAME, revision=REVISION)
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    model = MoGeModel(**checkpoint["model_config"])
+    # strict=False だと重みが欠けても乱数のまま動いてしまうので、欠けや余りはエラーにする
+    model.load_state_dict(checkpoint["model"])
+    device = pick_device(torch)
+    print(f"[model] device: {device}", flush=True)
+    return model.to(device).eval()
+
+
+def load_rgb(path: Path) -> np.ndarray:
+    """EXIF の向きを反映した RGB の (H, W, 3) uint8 配列を返す。"""
+    im = Image.open(path)
+    ImageOps.exif_transpose(im, in_place=True)
+    if im.mode.startswith("I;16"):  # そのまま変換すると 8bit に切り詰められるので先に縮める
+        im = Image.fromarray((np.array(im) >> 8).astype(np.uint8))
+    return np.array(im.convert("RGB"))
+
+
+def predict_inverse_depth(model, rgb: np.ndarray) -> np.ndarray:
+    """原寸の逆深度 (1/m) を float32 で返す。空など深度が無い所は 0。"""
+    import torch
+
+    from moge2.geometry import recover_focal_shift
+
+    device = next(model.parameters()).device
+    image = torch.from_numpy(rgb).permute(2, 0, 1).unsqueeze(0).to(device).float() / 255
+    num_tokens = model.num_tokens_range[1]  # 一番細かい設定
+    with torch.inference_mode():
+        with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=device.type in AMP_DEVICES):
+            out = model(image, num_tokens=num_tokens)
+        # ここからは autocast の外なので、float32 に直せばそのまま float32 で計算される
+        points = out["points"].float()
+        mask = out["mask"].float() > 0.5
+        _, shift = recover_focal_shift(points, mask)
+        depth = points[..., 2] + shift[..., None, None]
+        mask &= depth > 0
+        depth = depth * out["metric_scale"].float()[:, None, None]
+        inverse = torch.where(mask, 1 / depth, 0.0)
+    return inverse[0].cpu().numpy()

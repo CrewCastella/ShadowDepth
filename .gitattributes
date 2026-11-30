@@ -1,0 +1,2 @@
+# cmd.exe は改行が LF だと誤動作することがある（ZIP でのダウンロードにも適用される）
+*.cmd text eol=crlf

@@ -1,0 +1,634 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>THE FOCUS</title>
+<style>
+  :root { --bg:#16171b; --panel:#1f2026; --line:#30323a; --fg:#e6e6ea; --dim:#9a9ca6; --acc:#7aa2ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font: 14px/1.4 "Segoe UI", "Yu Gothic UI", sans-serif; }
+  body { display:flex; }
+  aside { width:220px; flex:none; display:flex; flex-direction:column; background:var(--panel); border-right:1px solid var(--line); }
+  #src { display:flex; gap:6px; padding:8px 8px 4px; }
+  #src .act { flex:1; }
+  #srcInfo { padding:2px 10px 6px; color:var(--dim); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #list { flex:1; overflow-y:auto; padding:0 8px 8px; }
+  #empty { position:absolute; inset:0; display:none; flex-direction:column; align-items:center; justify-content:center; gap:14px; color:var(--dim); }
+  #empty .act { font-size:16px; padding:10px 26px; }
+  #outDir { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #list .item { position:relative; margin-bottom:8px; border-radius:6px; overflow:hidden; cursor:pointer; border:2px solid transparent; }
+  #list .item.sel { border-color:var(--acc); }
+  #list img { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; background:#000; }
+  #list .badges { position:absolute; right:4px; bottom:4px; display:flex; gap:3px; }
+  #list .badge { font-size:10px; padding:1px 5px; border-radius:3px; background:#000a; color:var(--dim); }
+  #list .badge.on { background:var(--acc); color:#000; }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:14px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--line); }
+  label { display:flex; align-items:center; gap:6px; color:var(--dim); }
+  input[type=range] { width:160px; }
+  button.act { background:var(--acc); color:#000; border:none; border-radius:6px; padding:6px 14px; cursor:pointer; font:inherit; }
+  button.act:disabled { opacity:.4; cursor:default; }
+  button.sub { background:none; color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 12px; cursor:pointer; font:inherit; }
+  #status { color:var(--dim); margin-left:auto; white-space:nowrap; }
+  #stage { flex:1; position:relative; overflow:hidden; display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; cursor:crosshair; }
+  #mark { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px; border:2px solid #fff; border-radius:50%;
+    box-shadow:0 0 0 1px #0008; pointer-events:none; display:none; }
+  #busy { position:absolute; left:50%; top:16px; transform:translateX(-50%); background:#000c; padding:6px 14px; border-radius:16px; display:none; }
+  #drop { position:fixed; inset:0; z-index:10; display:none; align-items:center; justify-content:center; pointer-events:none;
+    background:#000a; font-size:18px; }
+  #drop::before { content:""; position:absolute; inset:12px; border:2px dashed var(--acc); border-radius:12px; }
+  #hint { position:absolute; bottom:12px; left:50%; transform:translateX(-50%); color:var(--dim); font-size:12px; background:#0008; padding:3px 10px; border-radius:10px; }
+</style>
+</head>
+<body>
+<aside>
+  <div id="src">
+    <button class="act" id="openFiles" title="写真を選んで開く（Ctrl+O）">写真を開く</button>
+    <button class="sub" id="openFolder" title="フォルダ内の写真をまとめて開く">フォルダ</button>
+  </div>
+  <div id="srcInfo"></div>
+  <div id="list"></div>
+</aside>
+<main>
+  <header>
+    <label>ボケ <input type="range" id="ap" min="0" max="100" value="45"></label>
+    <label title="明るい光の点を丸ボケにする強さ">光のボケ <input type="range" id="hi" min="0" max="100" value="40"></label>
+    <label><input type="checkbox" id="showDepth"> 深度を表示</label>
+    <button class="act" id="save" disabled>保存</button>
+    <button class="sub" id="outDir" title="保存先を変更">保存先: …</button>
+    <button class="sub" id="reveal" title="保存先フォルダをエクスプローラーで開く">開く</button>
+    <span id="status"></span>
+  </header>
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="mark"></div>
+    <div id="busy"></div>
+    <div id="hint">クリックでピント位置を指定 ／ ↑↓で写真切替</div>
+    <div id="empty">
+      <div>ピントを合わせ直したい写真を選ぶか、ここにドラッグ&amp;ドロップしてください</div>
+      <button class="act" id="openFiles2">写真を開く</button>
+      <div style="font-size:12px">フォルダごと開く場合は左上の「フォルダ」から</div>
+    </div>
+  </div>
+</main>
+<div id="drop">ドロップして写真を開く（フォルダもOK）</div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const cv = $("#cv"), stage = $("#stage");
+const gl = cv.getContext("webgl2", { antialias: false, premultipliedAlpha: false });
+
+const st = {
+  photos: [], idx: -1, model: { downloaded: true, size: "" },
+  img: null, w: 0, h: 0, inv: null, invRange: [0, 1], focus: null, focusPx: null,
+  token: 0, aperture: +$("#ap").value, hi: +$("#hi").value,
+};
+
+// ---------- WebGL ----------
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position = vec4(p*2.-1., 0., 1.); }`;
+const FS = `#version 300 es
+precision highp float;
+uniform sampler2D uImg; uniform sampler2D uInv;
+uniform vec2 uOut; uniform vec2 uOff; uniform float uFocus; uniform float uK; uniform float uMaxR;
+uniform int uMode; uniform vec2 uRange; uniform float uLod;
+uniform sampler2D uTiles; uniform float uTileSize; uniform float uQuality; uniform int uMaxN;
+uniform float uHi;
+out vec4 o;
+// Turbo カラーマップの多項式近似。Copyright 2019 Google LLC. SPDX-License-Identifier: Apache-2.0
+vec3 turbo(float x){
+  const vec4 kR=vec4(0.13572138,4.61539260,-42.66032258,132.13108234);
+  const vec4 kG=vec4(0.09140261,2.19418839,4.84296658,-14.18503333);
+  const vec4 kB=vec4(0.10667330,12.64194608,-60.58204836,110.36276771);
+  const vec2 kR2=vec2(-152.94239396,59.28637943), kG2=vec2(4.27729857,2.82956604), kB2=vec2(-89.90310912,27.34824973);
+  x=clamp(x,0.,1.); vec4 v4=vec4(1.,x,x*x,x*x*x); vec2 v2=v4.zw*v4.z;
+  return vec3(dot(v4,kR)+dot(v2,kR2), dot(v4,kG)+dot(v2,kG2), dot(v4,kB)+dot(v2,kB2));
+}
+float coc(float i){ return min(uK*abs(i-uFocus), uMaxR); }
+float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
+vec3 lin(vec3 c){ return pow(c, vec3(2.2)); }
+// 丸ボケ: 白飛びしかけた明るい点は「本当はもっと明るかった」とみなして増幅してから広げる。
+// ボケていない点（cs が小さい）は増幅しないので、ピント面の見た目は変わらない。
+vec3 hdr(vec3 s, float cs){
+  float m = max(s.r, max(s.g, s.b));
+  float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+  float k = smoothstep(0.85, 1.0, m);
+  // 鮮やかな色（マゼンタ等）は輝度が低いので光源扱いしない。少しだけボケた所もほぼ増幅しない
+  k = k * k * smoothstep(0.45, 0.8, lum) * smoothstep(2., 10., cs);
+  return lin(s) * (1. + uHi * k);
+}
+void main(){
+  vec2 px = gl_FragCoord.xy + uOff;
+  vec2 uv = vec2(px.x, uOut.y - px.y) / uOut;
+  float ci = textureLod(uInv, uv, 0.).r;
+  // 出力: rgb = 線形色, a = そのピクセルの実効ボケ半径(px)。2パス目のノイズ除去で使う
+  if (uMode == 1) { o = vec4(lin(turbo((ci-uRange.x)/(uRange.y-uRange.x))), 0.); return; }
+  vec3 c0 = textureLod(uImg, uv, uLod).rgb;
+  float cc = coc(ci);
+  // 探索半径 = このピクセルに届きうる最大ボケ量（タイル単位で事前計算・周囲に膨張済み）
+  float R = texelFetch(uTiles, ivec2(gl_FragCoord.xy / uTileSize), 0).r;
+  if (R < 0.5) { o = vec4(lin(c0), 0.); return; }
+  int N = int(clamp(ceil(R * R * uQuality), 16., float(uMaxN)));
+  float wc = 1. / max(cc*cc, 1.);
+  vec3 acc = hdr(c0, cc) * wc; float ws = wc, cw = cc * wc;
+  float area = R*R / float(N);
+  float rot = hash(px) * 6.2831853;
+  for (int i = 0; i < 8192; i++) {
+    if (i >= N) break;
+    float fi = float(i) + .5;
+    float r = R * sqrt(fi / float(N));
+    float a = fi * 2.39996323 + rot;
+    vec2 suv = uv + vec2(cos(a), sin(a)) * r / uOut;
+    float si = textureLod(uInv, suv, 0.).r;
+    float cs = coc(si);
+    if (si < ci) cs = min(cs, cc);          // 奥の物は手前のピント面に滲まない
+    float w = clamp(cs - r + .5, 0., 1.) * area / max(cs*cs, 1.);
+    acc += hdr(textureLod(uImg, suv, uLod).rgb, cs) * w; ws += w; cw += cs * w;
+  }
+  o = vec4(acc / ws, cw / ws);
+}`;
+
+// 0パス目a: タイルごとの最大ボケ量
+const FS_TILE = `#version 300 es
+precision highp float;
+uniform sampler2D uInv; uniform vec2 uOut; uniform float uFocus; uniform float uK; uniform float uMaxR; uniform float uTileSize;
+out vec4 o;
+void main(){
+  vec2 t = floor(gl_FragCoord.xy);
+  float m = 0.;
+  for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) {
+    vec2 px = (t + (vec2(x, y) + .5) / 8.) * uTileSize;
+    vec2 uv = vec2(px.x, uOut.y - px.y) / uOut;
+    m = max(m, min(uK * abs(textureLod(uInv, uv, 0.).r - uFocus), uMaxR));
+  }
+  o = vec4(m);
+}`;
+// 0パス目b: 周囲のタイルのボケがこのタイルまで届くなら、その量まで引き上げる
+const FS_DILATE = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc; uniform float uTileSize;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy), sz = textureSize(uSrc, 0);
+  float m = texelFetch(uSrc, p, 0).r;
+  for (int dy = -12; dy <= 12; dy++) for (int dx = -12; dx <= 12; dx++) {
+    ivec2 q = p + ivec2(dx, dy);
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, sz))) continue;
+    float v = texelFetch(uSrc, q, 0).r;
+    // タイル間の最短距離が v 以内なら届く
+    float d = max(length(vec2(max(abs(dx) - 1, 0), max(abs(dy) - 1, 0))) * uTileSize, 0.);
+    if (v > d) m = max(m, v);
+  }
+  o = vec4(m);
+}`;
+
+// 2パス目: ボケている所だけ、ボケ量に比例した半径で平均してサンプリングノイズを消す。
+// 近傍がシャープ（ボケ量が小さい）なら混ぜないので、ピント面の輪郭は保たれる。
+const FS2 = `#version 300 es
+precision highp float;
+uniform sampler2D uSrc; uniform float uDen; uniform float uDenMax;
+out vec4 o;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy), sz = textureSize(uSrc, 0);
+  vec4 c = texelFetch(uSrc, p, 0);
+  float r = min(c.a * uDen, uDenMax);
+  vec3 acc = c.rgb; float ws = 1.;
+  if (r > 0.75) {
+    for (int i = 0; i < 32; i++) {
+      float fi = float(i) + .5, a = fi * 2.39996323;
+      ivec2 q = clamp(p + ivec2(round(vec2(cos(a), sin(a)) * r * sqrt(fi / 32.))), ivec2(0), sz - 1);
+      vec4 s = texelFetch(uSrc, q, 0);
+      float w = smoothstep(0.3 * c.a, 0.7 * c.a, s.a);
+      acc += s.rgb * w; ws += w;
+    }
+  }
+  o = vec4(pow(clamp(acc / ws, 0., 1.), vec3(1./2.2)), 1.);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function link(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  return p;
+}
+if (!gl.getExtension("EXT_color_buffer_float")) alert("このブラウザは EXT_color_buffer_float 非対応です");
+const prog = link(FS), prog2 = link(FS2), progTile = link(FS_TILE), progDil = link(FS_DILATE);
+const uniforms = (p, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)]));
+const U = uniforms(prog, ["uImg","uInv","uOut","uOff","uFocus","uK","uMaxR","uMode","uRange","uLod","uTiles","uTileSize","uQuality","uMaxN","uHi"]);
+const U2 = uniforms(prog2, ["uSrc","uDen","uDenMax"]);
+const UT = uniforms(progTile, ["uInv","uOut","uFocus","uK","uMaxR","uTileSize"]);
+const UD = uniforms(progDil, ["uSrc","uTileSize"]);
+// テクスチャユニット: 0=画像 1=逆深度 2=1パス目結果 3=作業用 4=膨張済みタイル 5=タイル
+gl.useProgram(prog); gl.uniform1i(U.uImg, 0); gl.uniform1i(U.uInv, 1); gl.uniform1i(U.uTiles, 4);
+gl.useProgram(prog2); gl.uniform1i(U2.uSrc, 2);
+gl.useProgram(progTile); gl.uniform1i(UT.uInv, 1);
+gl.useProgram(progDil); gl.uniform1i(UD.uSrc, 5);
+const TILE = 16;
+gl.bindVertexArray(gl.createVertexArray());
+
+// 描画先テクスチャ付き FBO（サイズが変わった時だけ作り直す）
+function makeTarget(w, h, internal, format, type) {
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, null);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+    [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  return { tex, fb, w, h, free() { gl.deleteFramebuffer(fb); gl.deleteTexture(tex); } };
+}
+const targets = {};
+function cached(name, w, h, internal, format, type) {
+  const t = targets[name];
+  if (t && t.w === w && t.h === h) return t;
+  t?.free();
+  return (targets[name] = makeTarget(w, h, internal, format, type));
+}
+const getPass1 = (w, h) => cached("p1", w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+
+const texImg = gl.createTexture(), texInv = gl.createTexture();
+
+function uploadImage(img) {
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texImg);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+}
+function uploadInv(u16, w, h) {
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texInv);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, w, h, 0, gl.RED, gl.HALF_FLOAT, u16);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, p, gl.CLAMP_TO_EDGE);
+}
+function blankInv() { uploadInv(new Uint16Array(1), 1, 1); }
+
+// ボケ量: 画像幅 3840px 基準で、逆深度 1/m の差あたり何 px ぼかすか
+function blurParams(outW) {
+  const s = outW / 3840;
+  const t = st.aperture / 100;
+  return { K: t * t * 90 * s, maxR: Math.max(0, (8 + 72 * t) * s) };
+}
+
+const PREVIEW = { quality: 1.0, maxN: 1024, denMax: 6 };
+const EXPORT = { quality: 2.0, maxN: 4096, denMax: 8, depth: false };
+
+// 0パス目: タイルごとの探索半径を作る（W x H 出力に対して TILE px 単位）
+function tilePass(W, H) {
+  const tw = Math.ceil(W / TILE), th = Math.ceil(H / TILE);
+  const a = cached("tileA", tw, th, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  const b = cached("tileB", tw, th, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  const { K, maxR } = blurParams(W);
+  const R = st.inv && st.focus != null ? maxR : 0;
+  gl.useProgram(progTile);
+  gl.uniform2f(UT.uOut, W, H); gl.uniform1f(UT.uFocus, st.focus ?? 0);
+  gl.uniform1f(UT.uK, K); gl.uniform1f(UT.uMaxR, R); gl.uniform1f(UT.uTileSize, TILE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, a.fb); gl.viewport(0, 0, tw, th);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.useProgram(progDil);
+  gl.uniform1f(UD.uTileSize, TILE);
+  gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, a.tex);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, b.fb); gl.viewport(0, 0, tw, th);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, b.tex);
+}
+
+// 1パス目: ボケ（線形色 + 実効ボケ半径）を target に描く。vp = [x, y, w, h]（GL 座標）
+function pass1(W, H, target, vp, opts) {
+  const ready = st.inv && st.focus != null;
+  const { K, maxR } = blurParams(W);
+  const depth = opts.depth ?? ($("#showDepth").checked && !!st.inv);
+  const R = ready ? maxR : 0;
+  gl.useProgram(prog);
+  gl.uniform2f(U.uOut, W, H);
+  gl.uniform2f(U.uOff, 0, 0);
+  gl.uniform1f(U.uFocus, st.focus ?? 0);
+  gl.uniform1f(U.uK, K);
+  gl.uniform1f(U.uMaxR, R);
+  gl.uniform1f(U.uTileSize, TILE);
+  gl.uniform1f(U.uQuality, opts.quality);
+  gl.uniform1i(U.uMaxN, opts.maxN);
+  gl.uniform1f(U.uHi, st.hi * 0.5);  // スライダー 0..100 → 増幅率 0..50 倍
+  gl.uniform1i(U.uMode, depth ? 1 : 0);
+  gl.uniform2f(U.uRange, st.invRange[0], st.invRange[1]);
+  gl.uniform1f(U.uLod, Math.max(0, Math.log2(st.w / W)));
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+  gl.viewport(...vp);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+// 2パス目: ノイズ除去 + sRGB へ戻して fb（null なら画面）に描く
+function pass2(src, fb, vp, opts) {
+  gl.useProgram(prog2);
+  gl.uniform1f(U2.uDen, 0.5);
+  gl.uniform1f(U2.uDenMax, opts.denMax);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, src.tex);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.viewport(...vp);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+let raf = 0;
+function render() {
+  if (raf) return;
+  raf = requestAnimationFrame(() => {
+    raf = 0;
+    if (!st.img) return;
+    const W = cv.width, H = cv.height, t = getPass1(W, H);
+    tilePass(W, H);
+    pass1(W, H, t, [0, 0, W, H], PREVIEW);
+    pass2(t, null, [0, 0, W, H], PREVIEW);
+    placeMark();
+  });
+}
+
+function layout() {
+  if (!st.w) return;
+  const r = stage.getBoundingClientRect();
+  const scale = Math.min(r.width / st.w, r.height / st.h);
+  const cssW = Math.floor(st.w * scale), cssH = Math.floor(st.h * scale);
+  cv.style.width = cssW + "px"; cv.style.height = cssH + "px";
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.min(st.w, Math.round(cssW * dpr));
+  cv.height = Math.min(st.h, Math.round(cssH * dpr));
+  render();
+}
+new ResizeObserver(layout).observe(stage);
+
+// ---------- 深度 ----------
+function h2f(h) {
+  const e = (h >> 10) & 31, f = h & 1023, s = h & 0x8000 ? -1 : 1;
+  if (e === 0) return s * 6.103515625e-5 * (f / 1024);
+  if (e === 31) return f ? NaN : s * Infinity;
+  return s * Math.pow(2, e - 15) * (1 + f / 1024);
+}
+function invAt(x, y, rad = 4) {
+  const v = [];
+  for (let dy = -rad; dy <= rad; dy++) for (let dx = -rad; dx <= rad; dx++) {
+    const xx = Math.min(st.w - 1, Math.max(0, x + dx)), yy = Math.min(st.h - 1, Math.max(0, y + dy));
+    v.push(h2f(st.inv[yy * st.w + xx]));
+  }
+  v.sort((a, b) => a - b);
+  return v[v.length >> 1];
+}
+function computeRange() {
+  const v = [], n = st.inv.length, step = Math.max(1, Math.floor(n / 20000));
+  for (let i = 0; i < n; i += step) v.push(h2f(st.inv[i]));
+  v.sort((a, b) => a - b);
+  st.invRange = [v[Math.floor(v.length * 0.02)], v[Math.floor(v.length * 0.98)] + 1e-6];
+}
+
+function setFocusPx(x, y) {
+  st.focusPx = [x, y];
+  st.focus = invAt(x, y);
+  updateStatus();
+  render();
+}
+
+function placeMark() {
+  const m = $("#mark");
+  if (!st.focusPx || !st.inv) { m.style.display = "none"; return; }
+  const cr = cv.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  m.style.display = "block";
+  m.style.left = (cr.left - sr.left + st.focusPx[0] / st.w * cr.width) + "px";
+  m.style.top = (cr.top - sr.top + st.focusPx[1] / st.h * cr.height) + "px";
+}
+
+function updateStatus() {
+  const p = st.photos[st.idx];
+  let s = p ? p.name : "";
+  if (st.focus != null && st.inv) s += st.focus > 0.005 ? `　ピント: ${(1 / st.focus).toFixed(2)} m` : "　ピント: ∞";
+  $("#status").textContent = s;
+}
+
+let busyTimer = 0;
+function busy(msg) {
+  const b = $("#busy");
+  clearInterval(busyTimer);
+  if (!msg) { b.style.display = "none"; return; }
+  const t0 = performance.now();
+  const tick = () => { b.textContent = `${msg}（${((performance.now() - t0) / 1000).toFixed(0)}秒）`; };
+  tick(); b.style.display = "block"; busyTimer = setInterval(tick, 500);
+}
+
+async function loadDepth() {
+  const p = st.photos[st.idx]; if (!p) return;
+  const tok = ++st.token;
+  st.inv = null; blankInv(); $("#save").disabled = true; render();
+  busy(p.cached ? "深度を読み込み中"
+    : st.model.downloaded ? "深度を計算中"
+    : `初回のみモデル（${st.model.size}）をダウンロードして深度を計算中`);
+  try {
+    const r = await fetch(`/api/depth?id=${encodeURIComponent(p.id)}`);
+    if (!r.ok) throw new Error((await r.json()).error);
+    const w = +r.headers.get("X-Width"), h = +r.headers.get("X-Height");
+    const u16 = new Uint16Array(await r.arrayBuffer());
+    if (tok !== st.token) return;
+    if (w !== st.w || h !== st.h) throw new Error(`深度サイズ不一致 ${w}x${h}`);
+    st.inv = u16; uploadInv(u16, w, h); computeRange();
+    if (!p.cached) st.model.downloaded = true;
+    p.cached = true; refreshBadges(st.idx);
+    if (!st.focusPx) st.focusPx = [st.w >> 1, Math.round(st.h * 0.45)];
+    st.focus = invAt(...st.focusPx);
+    $("#save").disabled = false;
+    busy(null); updateStatus(); render();
+  } catch (e) {
+    if (tok === st.token) busy("エラー: " + e.message);
+  }
+}
+
+async function select(i) {
+  if (i < 0 || i >= st.photos.length) return;
+  st.idx = i; st.focusPx = null; st.focus = null;
+  document.querySelectorAll("#list .item").forEach((el, j) => el.classList.toggle("sel", j === i));
+  document.querySelectorAll("#list .item")[i]?.scrollIntoView({ block: "nearest" });
+  const p = st.photos[i], tok = ++st.token;
+  busy("画像を読み込み中");
+  const img = new Image();
+  img.src = `/api/image?id=${encodeURIComponent(p.id)}`;
+  await img.decode();
+  if (tok !== st.token) return;
+  st.img = img; st.w = img.naturalWidth; st.h = img.naturalHeight;
+  uploadImage(img); blankInv(); st.inv = null;
+  layout(); updateStatus();
+  loadDepth();
+}
+
+// ---------- 保存（フル解像度をタイル描画） ----------
+async function save() {
+  const p = st.photos[st.idx]; if (!p || !st.inv) return;
+  $("#save").disabled = true; busy("フル解像度で書き出し中");
+  await new Promise((r) => setTimeout(r, 30));
+  const W = st.w, H = st.h, T = 256;
+  const t1 = makeTarget(W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  const t2 = makeTarget(W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+  // GPU のタイムアウト（Windows の TDR）を避けるため小さいタイルに分けて描く
+  const tiles = [];
+  for (let y = 0; y < H; y += T) for (let x = 0; x < W; x += T) tiles.push([x, y, Math.min(T, W - x), Math.min(T, H - y)]);
+  tilePass(W, H);
+  const t0 = performance.now();
+  for (let i = 0; i < tiles.length; i++) {
+    pass1(W, H, t1, tiles[i], EXPORT); gl.finish();
+    if (i % 16 === 15) { busy(`書き出し中 ${Math.round(i / tiles.length * 90)}%`); await new Promise((r) => setTimeout(r, 0)); }
+  }
+  for (const vp of tiles) pass2(t1, t2.fb, vp, EXPORT);
+  console.log(`export render ${((performance.now() - t0) / 1000).toFixed(1)}s`);
+  const px = new Uint8Array(W * H * 4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, t2.fb);
+  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  t1.free(); t2.free();
+  // GL は下から上の行順なので上下反転して ImageData へ
+  const out = new ImageData(W, H), row = W * 4;
+  for (let y = 0; y < H; y++) out.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+  const c2 = new OffscreenCanvas(W, H); c2.getContext("2d").putImageData(out, 0, 0);
+  const blob = await c2.convertToBlob({ type: "image/png" });
+  const r = await fetch(`/api/save?id=${encodeURIComponent(p.id)}`, { method: "POST", body: blob });
+  const j = await r.json();
+  busy(null); $("#save").disabled = false; render();
+  if (r.ok) st.lastSaved = j.path;
+  $("#status").textContent = r.ok ? `保存しました: ${j.path}` : `保存失敗: ${j.error}`;
+}
+
+// ---------- 一覧 ----------
+function refreshBadges(i) {
+  const el = document.querySelectorAll("#list .item")[i]; if (!el) return;
+  el.querySelector(".badge").classList.toggle("on", st.photos[i].cached);
+}
+function showEmpty(on) {
+  $("#empty").style.display = on ? "flex" : "none";
+  cv.style.display = on ? "none" : "block";
+  $("#hint").style.display = on ? "none" : "block";
+  if (on) {
+    st.token++; st.img = null; st.idx = -1; st.inv = null; st.w = 0;
+    $("#save").disabled = true; $("#mark").style.display = "none"; busy(null);
+    $("#status").textContent = "";
+  }
+}
+const shortPath = (p) => p.length > 34 ? "…" + p.slice(-33) : p;
+
+// サーバーの状態（写真一覧・読み込み元・保存先）を画面に反映
+function applyState(j, reloadList = true) {
+  st.outDir = j.out_dir;
+  st.model = j.model;
+  $("#outDir").textContent = "保存先: " + shortPath(j.out_dir);
+  $("#outDir").title = `保存先: ${j.out_dir}（クリックで変更）`;
+  if (!reloadList) return;
+  st.photos = j.photos;
+  const src = j.source;
+  $("#srcInfo").textContent = src.mode === "folder" ? `📁 ${src.folder}（${j.photos.length}枚）` : (j.photos.length ? `${j.photos.length}枚の写真` : "");
+  $("#srcInfo").title = src.folder || "";
+  const list = $("#list"); list.innerHTML = "";
+  j.photos.forEach((p, i) => {
+    const d = document.createElement("div"); d.className = "item"; d.title = p.path;
+    d.innerHTML = `<img loading="lazy" src="/api/thumb?id=${encodeURIComponent(p.id)}"><div class="badges"><span class="badge" title="青は深度を計算済み">深度</span></div>`;
+    d.onclick = () => select(i);
+    list.appendChild(d); refreshBadges(i);
+  });
+  showEmpty(!j.photos.length);
+  if (j.photos.length) select(0);
+}
+
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return j;
+}
+// アプリ（pywebview）ならネイティブのダイアログ、ブラウザで開いている場合はパス入力で代用
+const native = () => window.pywebview?.api;
+function askPaths(msg, def = "") {
+  const s = prompt(msg, def);
+  return s ? s.split(/[;\n]/).map((x) => x.trim().replace(/^"|"$/g, "")).filter(Boolean) : [];
+}
+async function guarded(fn) {
+  try { await fn(); } catch (e) { busy(null); $("#status").textContent = "エラー: " + e.message; }
+}
+const pickFiles = () => guarded(async () => {
+  const paths = native() ? await native().pick_files() : askPaths("写真のパス（複数はセミコロン区切り）");
+  if (!paths.length) return;
+  applyState(await post("/api/open-files", { paths }));
+});
+const pickFolder = () => guarded(async () => {
+  const p = native() ? await native().pick_folder(null) : askPaths("フォルダのパス")[0];
+  if (!p) return;
+  busy("フォルダを読み込み中");
+  const j = await post("/api/open-folder", { path: p });
+  busy(null); applyState(j);
+});
+const pickOut = () => guarded(async () => {
+  const p = native() ? await native().pick_folder(st.outDir) : askPaths("保存先フォルダのパス", st.outDir)[0];
+  if (!p) return;
+  applyState(await post("/api/out-dir", { path: p }), false);
+  $("#status").textContent = `保存先を変更しました: ${st.outDir}`;
+});
+// アプリでは app.py がドロップされたパスを調べてここを呼ぶ
+const openDropped = (paths) => guarded(async () => {
+  if (!paths.length) throw new Error("ドロップされたファイルの場所を取得できませんでした");
+  busy("写真を読み込み中");
+  const j = await post("/api/open-drop", { paths });
+  busy(null); applyState(j);
+});
+const isFileDrag = (e) => e.dataTransfer?.types.includes("Files");
+let dropTimer = 0;
+function showDrop(on) {
+  $("#drop").style.display = on ? "flex" : "none";
+  clearTimeout(dropTimer);
+  // ドラッグ中は dragover が届き続ける。途切れたら（取り消しで dragleave が来なくても）閉じる
+  if (on) dropTimer = setTimeout(() => showDrop(false), 1000);
+}
+// 画面内のサムネイル等はドラッグさせない（外からのドロップと区別するため）
+window.addEventListener("dragstart", (e) => e.preventDefault());
+// dragover で preventDefault しないと drop が来ず、ファイルがそのまま開かれてしまう
+for (const type of ["dragenter", "dragover"]) window.addEventListener(type, (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault(); e.dataTransfer.dropEffect = "copy"; showDrop(true);
+});
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) showDrop(false); });
+window.addEventListener("drop", (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault(); showDrop(false);
+  if (!native()) $("#status").textContent = "ドラッグ&ドロップはアプリ版で使えます（ブラウザでは「写真を開く」から）";
+});
+async function loadState() {
+  applyState(await (await fetch("/api/state")).json());
+}
+
+// ---------- 操作 ----------
+$("#ap").oninput = (e) => { st.aperture = +e.target.value; render(); };
+$("#hi").oninput = (e) => { st.hi = +e.target.value; render(); };
+$("#showDepth").onchange = render;
+$("#save").onclick = save;
+$("#reveal").onclick = () => fetch("/api/reveal" + (st.lastSaved ? `?path=${encodeURIComponent(st.lastSaved)}` : ""), { method: "POST" });
+cv.addEventListener("click", (e) => {
+  if (!st.inv) return;
+  const r = cv.getBoundingClientRect();
+  setFocusPx(Math.round((e.clientX - r.left) / r.width * st.w), Math.round((e.clientY - r.top) / r.height * st.h));
+});
+$("#openFiles").onclick = $("#openFiles2").onclick = pickFiles;
+$("#openFolder").onclick = pickFolder;
+$("#outDir").onclick = pickOut;
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown") { e.preventDefault(); select(st.idx + 1); }
+  if (e.key === "ArrowUp") { e.preventDefault(); select(st.idx - 1); }
+  if (e.key === "o" && e.ctrlKey) { e.preventDefault(); pickFiles(); }
+});
+loadState();
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+# 仮想環境と生成物
+dist/
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+*.lnk
+
+# 個人のデータ（写真のサムネイル・深度・ログ・設定・WebView のプロファイル、書き出した画像）
+cache/
+out/
+
+# 手元だけで使うもの
+backup/
+third_party/
+compare/
+.claude/
+thefocus/capture_window.ps1
