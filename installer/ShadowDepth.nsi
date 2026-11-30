@@ -107,8 +107,6 @@ Section "ShadowDepth 本体" SecMain
   File "..\install.ps1"
   File "..\install.cmd"
   File "..\requirements.txt"
-  File "..\README.md"
-  File "..\AGENTS.md"
   File "..\LICENSE" ; ライセンスの無い exe は作れないようにする
   SetOutPath "$INSTDIR\shadowdepth"
   ; 必ず「フォルダ\*.*」の形で指定する。"..\shadowdepth" と書くと、File /r は下の階層も含めて同じ名前の
@@ -268,8 +266,7 @@ Section "Uninstall"
   Delete "$INSTDIR\install.ps1"
   Delete "$INSTDIR\install.cmd"
   Delete "$INSTDIR\requirements.txt"
-  Delete "$INSTDIR\README.md"
-  Delete "$INSTDIR\AGENTS.md"
+  Delete "$INSTDIR\README.md" ; 以前の版は README を入れていた
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\${MARKER}"
   Delete "$INSTDIR\Uninstall.exe"

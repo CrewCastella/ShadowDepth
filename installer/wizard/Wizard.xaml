@@ -389,7 +389,7 @@
                   <Border Style="{StaticResource CardRow}">
                     <StackPanel>
                       <TextBlock Text="ダウンロードしたモデル、uv と Python" Style="{StaticResource RowTitle}"/>
-                      <TextBlock Text="ほかのツールでも使う共通の場所にあります。消し方は README を参照してください。" Style="{StaticResource RowSub}"/>
+                      <TextBlock Text="ほかのツールでも使う共通の場所にあります。消し方は GitHub の README を参照してください。" Style="{StaticResource RowSub}"/>
                     </StackPanel>
                   </Border>
                 </StackPanel>
