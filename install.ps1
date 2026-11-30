@@ -4,7 +4,7 @@
 # breaks "irm | iex". Messages in Japanese are printed by installer\setup.py.
 #
 # Run from a downloaded folder:   install.cmd   (double click)
-# Run without downloading first:  irm https://raw.githubusercontent.com/OWNER/ShadowDepth/main/install.ps1 | iex
+# Run without downloading first:  irm https://raw.githubusercontent.com/CrewCastella/ShadowDepth/main/install.ps1 | iex
 #
 # Options: -Backend auto|nvidia|amd|intel|cpu  -Gfx gfx1201  -SkipModel  -NoShortcut  -NoDesktop
 #          -Force  -DryRun  -PauseOnError (used by the .exe installer, so the error stays readable)
@@ -19,7 +19,7 @@ param(
     [switch]$DryRun,
     [switch]$PauseOnError,
     # Used only when there is no local source next to this script.
-    [string]$Repo = 'OWNER/ShadowDepth',
+    [string]$Repo = 'CrewCastella/ShadowDepth',
     [string]$Ref = 'main',
     [string]$InstallDir = "$env:LOCALAPPDATA\ShadowDepth"
 )
@@ -79,9 +79,6 @@ function Get-Uv {
 }
 
 function Get-ShadowDepthSource {
-    if ($Repo -like 'OWNER/*') {
-        throw 'No source found next to install.ps1. Download the repository and run install.cmd, or pass -Repo owner/name.'
-    }
     $marker = Join-Path $InstallDir '.shadowdepth-install'
     if ((Test-Path $InstallDir) -and -not (Test-Path $marker) -and (Get-ChildItem -Force $InstallDir | Select-Object -First 1)) {
         throw "$InstallDir is not empty and was not created by this installer. Choose another -InstallDir."

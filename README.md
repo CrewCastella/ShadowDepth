@@ -58,11 +58,11 @@ Windows の「スマート アプリ コントロール」が有効な PC では
 
 そのフォルダの中にインストールします。あとでフォルダを移動した場合は、`install.cmd` をもう一度実行してください。
 
-<!-- 公開後に OWNER を置き換えて有効にする
+<!-- 公開して下のコマンドが動くことを確かめたら、このコメントを外す
 ダウンロードせずに PowerShell から入れる場合（`%LOCALAPPDATA%\ShadowDepth` に入ります）:
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/ShadowDepth/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/CrewCastella/ShadowDepth/main/install.ps1 | iex
 ```
 -->
 
