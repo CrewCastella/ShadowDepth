@@ -189,10 +189,19 @@ sys.path.insert(0, sys.argv[1])
 import numpy as np
 import depth
 model = depth.load_model()
+raw = {}
+model.register_forward_hook(lambda module, args, output: raw.update(output))
 rgb = np.random.default_rng(0).integers(0, 256, (720, 1280, 3), dtype=np.uint8)
 t = time.perf_counter()
 inverse = depth.predict_inverse_depth(model, rgb)
+# 深度の後処理は壊れた値 (NaN) を深度 0 に置き換えるので、モデルの出力そのものも調べる
+broken = [k for k in ("points", "mask", "metric_scale") if not raw[k].isfinite().all()]
+if broken:
+    sys.exit("モデルの出力に壊れた値 (NaN / Inf) があります: " + ", ".join(broken))
 assert inverse.shape == (720, 1280) and np.isfinite(inverse).all()
+# 正常な GPU では、この乱数の画像でも深度が出る
+if not (inverse > 0).any():
+    sys.exit("深度がすべて 0 になりました")
 print(f"テスト推論に成功しました（{time.perf_counter() - t:.1f} 秒）")
 """
 
