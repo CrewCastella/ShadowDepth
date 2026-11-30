@@ -81,6 +81,18 @@ test("自動: 明るい写真は暗くする", () => {
   bounded(values);
 });
 
+test("自動: ほぼ一色の写真はコントラストを触らない。眠たい写真は上げる", () => {
+  const flat = sample(32, 18, () => [228, 180, 185], () => 0);
+  assert.equal(R.suggest(flat).values.contrast, 0);
+  const hazy = sample(32, 18, (x) => (x < 16 ? [90, 90, 90] : [170, 170, 170]), () => 0);
+  assert.ok(R.suggest(hazy).values.contrast > 0);
+});
+
+test("自動: 明るくする量には上限がある", () => {
+  const black = sample(32, 18, () => [14, 14, 14], () => 0);
+  assert.equal(R.suggest(black).values.exposure, 40);
+});
+
 test("自動: 白飛びしかけていればハイライトを下げ、黒つぶれならシャドウを上げる", () => {
   const blown = sample(32, 18, (x) => (x < 8 ? [255, 255, 255] : [120, 110, 100]), () => 0);
   assert.ok(R.suggest(blown).values.highlights < 0);

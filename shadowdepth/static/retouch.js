@@ -114,12 +114,13 @@ const Retouch = (() => {
     if (subjY > 0.02) {
       const full = 2.2 * Math.log2(0.46 / subjY);  // 完全に合わせるのに要る段数
       if (Math.abs(full) > 0.5) {
-        const ev = clamp(full * 0.5, -0.5, 0.8);
+        const ev = clamp(full * 0.5, -0.5, 0.6);  // 暗い雰囲気の写真を明るくし過ぎないよう上げ幅は控えめに
         set("exposure", ev / EV_PER_UNIT, ev > 0 ? "被写体が暗めなので" : "被写体が明るめなので");
       }
     }
     const span = pct(0.99) - pct(0.01);
-    if (span < 0.8) set("contrast", clamp((0.8 - span) * 80, 0, 35), "全体が眠たい（明暗の差が小さい）ので");
+    // ほぼ一色の写真（差が 0.2 未満）は、コントラストを上げても意味が無いので触らない
+    if (span >= 0.2 && span < 0.8) set("contrast", clamp((0.8 - span) * 80, 0, 35), "全体が眠たい（明暗の差が小さい）ので");
     const clipFrac = clip / n, crushFrac = crush / n;
     if (clipFrac > 0.02) set("highlights", -clamp(clipFrac * 600, 0, 40), "白飛びしかけた所があるので");
     if (crushFrac > 0.1) set("shadows", clamp((crushFrac - 0.1) * 150 + 10, 10, 35), "黒つぶれしかけた所があるので");

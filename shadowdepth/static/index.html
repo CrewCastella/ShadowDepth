@@ -60,7 +60,7 @@
   .rt-row output { color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; min-width:30px; text-align:right; }
   .rt-row.changed output, .rt-row.changed .n { color:var(--acc); }
   .rt-row input[type=range] { grid-column:1 / 3; width:100%; }
-  #rt[inert] { opacity:.5; }
+  body[inert] aside, body[inert] header { opacity:.5; }
 </style>
 </head>
 <body>
@@ -120,6 +120,7 @@ const st = {
   rtByPhoto: new Map(),            // 写真ごとのレタッチ（アプリを開いている間だけ覚えておく）
   sample: null, hazeTone: 1,       // 自動レタッチ用に縮小した写真
   compare: false,                  // 「元の写真」を表示中
+  exporting: false,                // 書き出し中は、画面の描画も写真の切り替えもしない
 };
 
 // ---------- WebGL ----------
@@ -445,7 +446,8 @@ function render() {
   if (raf) return;
   raf = requestAnimationFrame(() => {
     raf = 0;
-    if (!st.img) return;
+    // 書き出し中に画面を描くと、書き出しと共有している探索半径のテクスチャが差し替わって保存結果が壊れる
+    if (!st.img || st.exporting) return;
     const W = cv.width, H = cv.height, t = getPass1(W, H);
     tilePass(W, H);
     pass1(W, H, t, [0, 0, W, H], PREVIEW);
@@ -572,8 +574,10 @@ async function loadDepth(keepCurrent = false) {
 }
 
 async function select(i) {
-  if (i < 0 || i >= st.photos.length) return;
+  if (i < 0 || i >= st.photos.length || st.exporting) return;
   st.idx = i; st.focusPx = null; st.focus = null;
+  // 読み込みが終わるまで、前の写真の画像と深度で保存や自動レタッチができないようにする
+  st.img = null; st.inv = null; $("#save").disabled = true; $("#auto").disabled = true;
   document.querySelectorAll("#list .item").forEach((el, j) => el.classList.toggle("sel", j === i));
   document.querySelectorAll("#list .item")[i]?.scrollIntoView({ block: "nearest" });
   const p = st.photos[i], tok = ++st.token;
@@ -667,9 +671,28 @@ function setCompare(on) {
 
 // ---------- 保存（フル解像度をタイル描画） ----------
 async function save() {
-  const p = st.photos[st.idx]; if (!p || !st.inv) return;
-  $("#save").disabled = true; $("#rt").inert = true; busy("フル解像度で書き出し中");  // 書き出し中はレタッチを動かせない
+  const p = st.photos[st.idx]; if (!p || !st.inv || st.exporting) return;
   setCompare(false);
+  // 書き出し中は操作できないようにする（途中で値や写真が変わると、タイルごとに違う内容になる）
+  st.exporting = true; document.body.inert = true;
+  $("#save").disabled = true; busy("フル解像度で書き出し中");
+  let message;
+  try {
+    const r = await exportPhoto(p);
+    const j = await r.json();
+    if (r.ok) st.lastSaved = j.path;
+    message = r.ok ? `保存しました: ${j.path}` : `保存失敗: ${j.error}`;
+  } catch (e) {
+    console.error(e);
+    message = "保存失敗: " + e.message;
+  } finally {
+    st.exporting = false; document.body.inert = false;
+    busy(null); $("#save").disabled = false; render();
+  }
+  $("#status").textContent = message;
+}
+
+async function exportPhoto(p) {
   await new Promise((r) => setTimeout(r, 30));
   const W = st.w, H = st.h, T = 256;
   const t1 = makeTarget(W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
@@ -695,11 +718,7 @@ async function save() {
   for (let y = 0; y < H; y++) out.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
   const c2 = new OffscreenCanvas(W, H); c2.getContext("2d").putImageData(out, 0, 0);
   const blob = await c2.convertToBlob({ type: "image/png" });
-  const r = await fetch(`/api/save?id=${encodeURIComponent(p.id)}`, { method: "POST", body: blob });
-  const j = await r.json();
-  busy(null); $("#save").disabled = false; $("#rt").inert = false; render();
-  if (r.ok) st.lastSaved = j.path;
-  $("#status").textContent = r.ok ? `保存しました: ${j.path}` : `保存失敗: ${j.error}`;
+  return fetch(`/api/save?id=${encodeURIComponent(p.id)}`, { method: "POST", body: blob });
 }
 
 // ---------- 一覧 ----------
@@ -784,6 +803,7 @@ const pickOut = () => guarded(async () => {
 });
 // アプリでは app.py がドロップされたパスを調べてここを呼ぶ
 const openDropped = (paths) => guarded(async () => {
+  if (st.exporting) return;
   if (!paths.length) throw new Error("ドロップされたファイルの場所を取得できませんでした");
   busy("写真を読み込み中");
   const j = await post("/api/open-drop", { paths });
@@ -836,6 +856,7 @@ hold.addEventListener("pointerdown", (e) => { hold.setPointerCapture(e.pointerId
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) hold.addEventListener(t, () => setCompare(false));
 window.addEventListener("blur", () => setCompare(false));
 window.addEventListener("keydown", (e) => {
+  if (st.exporting) { e.preventDefault(); return; }
   if (e.key === "ArrowDown") { e.preventDefault(); select(st.idx + 1); }
   if (e.key === "ArrowUp") { e.preventDefault(); select(st.idx - 1); }
   if (e.key === "o" && e.ctrlKey) { e.preventDefault(); pickFiles(); }
