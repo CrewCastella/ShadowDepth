@@ -13,7 +13,7 @@ const Retouch = (() => {
     { id: "depth", title: "奥行きレタッチ", items: [
       ["bgStart", "背景の境界", 0, 80, 25, "ピントの位置からどれだけ奥を「背景」とみなすか。小さいほど手前まで背景になります（明るさ・鮮やかさ・色味の対象）"],
       ["bgBright", "背景の明るさ", -100, 100, 0, "背景だけ明るく／暗くします"],
-      ["bgSat", "背景の鮮やかさ", -100, 100, 0, "背景だけ鮮やかに／くすませます"],
+      ["bgSat", "背景の彩度", -100, 100, 0, "背景だけ鮮やかに／くすませます"],
       ["bgTemp", "背景の色味", -100, 100, 0, "背景だけ寒色（−）／暖色（＋）に寄せます"],
       ["shade", "奥の影づけ", 0, 100, 0, "奥にいくほど暗くして、奥行きを強めます"],
       ["haze", "奥のかすみ", 0, 100, 0, "奥にいくほど霞ませて、空気感を出します"],
@@ -24,10 +24,14 @@ const Retouch = (() => {
       ["curveMid", "中間調", -100, 100, 0, "中間の明るさを上下します"],
       ["curveLight", "明部", -100, 100, 0, "明るい部分の階調を上下します"],
     ] },
+    { id: "color", title: "色相・彩度・明度", items: [
+      ["hue", "色相", -180, 180, 0, "色味を色の輪に沿って回します（度）。±180 で反対の色になります"],
+      ["saturation", "彩度", -100, 100, 0, "色の鮮やかさ。−100 で白黒になります"],
+      ["lightness", "明度", -100, 100, 0, "＋で白に、−で黒に近づけます（±100 で真っ白／真っ黒）"],
+    ] },
     { id: "basic", title: "基本調整", items: [
       ["exposure", "明るさ", -100, 100, 0, "全体の明るさ（±100 で約 ±1.5 段）"],
       ["contrast", "コントラスト", -100, 100, 0, ""],
-      ["saturation", "鮮やかさ", -100, 100, 0, ""],
       ["temp", "色温度", -100, 100, 0, "寒色（−）／暖色（＋）"],
       ["highlights", "ハイライト", -100, 100, 0, "明るい部分だけ暗く（−）／明るく（＋）"],
       ["shadows", "シャドウ", -100, 100, 0, "暗い部分だけ明るく（＋）／暗く（−）"],
@@ -36,6 +40,32 @@ const Retouch = (() => {
   ];
   const ITEMS = GROUPS.flatMap((g) => g.items);
   const defaults = () => Object.fromEntries(ITEMS.map((it) => [it[0], it[4]]));
+  // 拡張レンジ: つまみが端（±100）に着くと、スライダーの幅が ±WIDE に広がる。
+  const WIDE = 500;
+  const NOT_WIDENED = new Set(["bgStart", "hue", "lightness"]);  // 範囲の外に意味が無い項目
+  const itemOf = (id) => ITEMS.find((it) => it[0] === id);
+  // そのスライダーで入力できる限界 [最小, 最大]
+  function limits(id) {
+    const [, , lo, hi] = itemOf(id);
+    if (NOT_WIDENED.has(id)) return [lo, hi];
+    // 彩度は −100 で白黒になるので、それより下は無い（背景の彩度は、全体の彩度を打ち消せるので広げる）
+    return [lo < 0 && id !== "saturation" ? -WIDE : lo, WIDE];
+  }
+  // 今の値で表示するスライダーの幅 [最小, 最大]
+  function sliderRange(id, value) {
+    const [, , lo, hi] = itemOf(id), [min, max] = limits(id);
+    const wide = (max > hi && value >= hi) || (min < lo && value <= lo);
+    return wide ? [min, max] : [lo, hi];
+  }
+  // 数値の直接入力。全角や「−」も受け付ける。数でなければ null
+  function parseValue(id, text) {
+    const s = String(text).normalize("NFKC").replace(/[−ー―‐]/g, "-").replace(/[\s°+]/g, "");
+    const n = Number(s);
+    if (s === "" || !Number.isFinite(n)) return null;
+    const [min, max] = limits(id);
+    return clamp(Math.round(n), min, max);
+  }
+
   const PRESETS = [
     { name: "やわらか", values: { contrast: -14, saturation: -8, curveDark: 35, curveLight: -18, temp: 8 } },
     { name: "鮮やか", values: { contrast: 16, saturation: 22, curveDark: -18, curveLight: 18 } },
@@ -67,6 +97,7 @@ const Retouch = (() => {
       temp: v.temp / 100, bgTemp: v.bgTemp / 100, split: v.split / 100,
       hl: v.highlights / 100, sh: v.shadows / 100, vig: v.vignette / 100,
       shade: v.shade / 100, haze: v.haze / 100, bgStart: v.bgStart / 100,
+      hue: v.hue / 360, light: v.lightness / 100,  // hue は色の輪の何周分か
       curveDark: v.curveDark / 100, curveMid: v.curveMid / 100, curveLight: v.curveLight / 100,
     };
   }
@@ -159,6 +190,6 @@ const Retouch = (() => {
     return { values: v, notes };
   }
 
-  return { GROUPS, ITEMS, PRESETS, defaults, applyPreset, isNeutral, depthPos, bgMask, uniforms, hazeTone, suggest, EV_PER_UNIT };
+  return { GROUPS, ITEMS, PRESETS, limits, sliderRange, parseValue, defaults, applyPreset, isNeutral, depthPos, bgMask, uniforms, hazeTone, suggest, EV_PER_UNIT };
 })();
 if (typeof module !== "undefined") module.exports = Retouch;

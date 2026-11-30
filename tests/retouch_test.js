@@ -154,6 +154,46 @@ test("霞の色: 暗い写真ほど暗い（下限 0.25、上限 1）", () => {
   assert.equal(R.hazeTone(light), 1);
 });
 
+test("拡張レンジ: 端の値に着くと幅が広がり、内側に戻ると元の幅になる", () => {
+  assert.deepEqual(R.sliderRange("exposure", 0), [-100, 100]);
+  assert.deepEqual(R.sliderRange("exposure", 99), [-100, 100]);
+  assert.deepEqual(R.sliderRange("exposure", 100), [-500, 500]);
+  assert.deepEqual(R.sliderRange("exposure", -100), [-500, 500]);
+  assert.deepEqual(R.sliderRange("exposure", 320), [-500, 500]);
+  assert.deepEqual(R.sliderRange("shade", 0), [0, 100], "下限が 0 の項目は、0 では広がらない");
+  assert.deepEqual(R.sliderRange("shade", 100), [0, 500]);
+  assert.deepEqual(R.sliderRange("saturation", -100), [-100, 100], "彩度は −100 が白黒なので広がらない");
+  assert.deepEqual(R.sliderRange("saturation", 100), [-100, 500]);
+});
+
+test("拡張レンジ: 範囲の外に意味が無い項目は広げない", () => {
+  for (const id of ["hue", "lightness", "bgStart"]) {
+    const [, , lo, hi] = R.ITEMS.find((it) => it[0] === id);
+    assert.deepEqual(R.limits(id), [lo, hi], id);
+    assert.deepEqual(R.sliderRange(id, hi), [lo, hi], id);
+  }
+});
+
+test("数値の直接入力: 全角や記号を受け付け、限界に丸める", () => {
+  assert.equal(R.parseValue("exposure", "250"), 250);
+  assert.equal(R.parseValue("exposure", "+１２０"), 120);
+  assert.equal(R.parseValue("exposure", "−30"), -30);
+  assert.equal(R.parseValue("exposure", "ー４０"), -40);
+  assert.equal(R.parseValue("exposure", "9999"), 500);
+  assert.equal(R.parseValue("lightness", "300"), 100);
+  assert.equal(R.parseValue("hue", "-90°"), -90);
+  assert.equal(R.parseValue("contrast", "12.6"), 13);
+  for (const bad of ["", "  ", "abc", "1/2", "Infinity"]) assert.equal(R.parseValue("exposure", bad), null, bad);
+});
+
+test("色相・明度はシェーダー用の値に変換され、何もしない状態から外れる", () => {
+  const u = R.uniforms({ ...R.defaults(), hue: 180, lightness: -50 });
+  assert.equal(u.hue, 0.5);
+  assert.equal(u.light, -0.5);
+  assert.ok(!R.isNeutral({ ...R.defaults(), hue: 1 }));
+  assert.ok(!R.isNeutral({ ...R.defaults(), lightness: -1 }));
+});
+
 let failed = 0;
 for (const [name, fn] of tests) {
   try { fn(); console.log("ok  ", name); } catch (e) { failed++; console.log("FAIL", name, "\n    ", e.message); }

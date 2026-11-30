@@ -40,7 +40,8 @@ class ServerSecurityTest(unittest.TestCase):
 
         self.out = server.set_out_dir(str(self.tmp / "out"))
         Image.new("RGB", (8, 8)).save(self.tmp / "photo.png")
-        server.open_files([str(self.tmp / "photo.png")])
+        server._photos.clear()  # 前のテストの写真（削除済み）を残さない
+        server.add_photos([str(self.tmp / "photo.png")])
         self.photo_id = server.state()["photos"][0]["id"]
 
         self.srv = server.make_server(0)
@@ -88,7 +89,7 @@ class ServerSecurityTest(unittest.TestCase):
         self.assertNotIn(self.srv.token.encode(), body)
 
     def test_everything_needs_the_token(self):
-        for path in ["/", "/index.html", "/api/state", "/favicon.ico", "/crop.js",
+        for path in ["/", "/index.html", "/api/state", "/favicon.ico", "/crop.js", "/history.js",
                      f"/api/thumb?id={self.photo_id}",
                      f"/api/image?id={self.photo_id}", f"/api/depth?id={self.photo_id}", "/?token=wrong",
                      f"/api/state?token={self.srv.token}"]:
@@ -163,14 +164,14 @@ class ServerSecurityTest(unittest.TestCase):
     # ---------- 本文 ----------
     def test_body_length_limits(self):
         base = {"Origin": self.origin, "Content-Type": "application/json"}
-        cases = [("/api/open-files", str(security.MAX_JSON_BYTES + 1), 413),
+        cases = [("/api/add-photos", str(security.MAX_JSON_BYTES + 1), 413),
                  ("/api/save", str(security.MAX_IMAGE_BYTES + 1), 413),
-                 ("/api/open-files", "-1", 400), ("/api/open-files", "abc", 400),
-                 ("/api/open-files", "9" * 40, 400)]
+                 ("/api/add-photos", "-1", 400), ("/api/add-photos", "abc", 400),
+                 ("/api/add-photos", "9" * 40, 400)]
         for path, length, expected in cases:
             with self.subTest(path=path, length=length):
                 self.assertEqual(self.request("POST", path, base | {"Content-Length": length})[0], expected)
-        self.assertEqual(self.request("POST", "/api/open-files", base | {"Transfer-Encoding": "chunked"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/add-photos", base | {"Transfer-Encoding": "chunked"})[0], 400)
 
     def test_save_accepts_only_png(self):
         path = f"/api/save?id={self.photo_id}"
@@ -190,7 +191,7 @@ class ServerSecurityTest(unittest.TestCase):
         self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(self.request("GET", f"/api/thumb?id={self.photo_id}")[0], 200)
         self.assertEqual(self.request("GET", f"/api/image?id={self.photo_id}")[0], 200)
-        for script in ["/retouch.js", "/crop.js"]:
+        for script in ["/retouch.js", "/crop.js", "/history.js"]:
             status, headers, _ = self.request("GET", script)
             self.assertEqual((status, headers["Content-Type"]), (200, "text/javascript; charset=utf-8"))
         status, headers, body = self.request("GET", "/favicon.ico")
@@ -198,7 +199,7 @@ class ServerSecurityTest(unittest.TestCase):
         self.assertEqual(headers["Content-Type"], "image/x-icon")
         self.assertTrue(body.startswith(b"\x00\x00\x01\x00"))
         self.assertEqual(self.post_json("/api/out-dir", {"path": str(self.tmp / "new-out")})[0], 200)
-        self.assertEqual(self.post_json("/api/open-files", {"paths": [str(self.tmp / "photo.png")]})[0], 200)
+        self.assertEqual(self.post_json("/api/add-photos", {"paths": [str(self.tmp / "photo.png")]})[0], 200)
 
     @unittest.skipUnless(os.name == "nt", "Windows の SO_REUSEADDR の挙動に対する対策")
     def test_port_cannot_be_shared(self):

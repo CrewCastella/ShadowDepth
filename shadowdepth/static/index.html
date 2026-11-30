@@ -166,7 +166,11 @@
   .side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 14px 0; padding: 10px 4px 6px; border-top: 1px solid var(--line); }
   .count { min-width: 18px; height: 16px; padding: 0 5px; border-radius: var(--r-xs); background: var(--brand-soft); color: var(--ink); font: 600 10px/16px var(--sans); text-align: center; }
   .side-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 10px 14px; display: flex; flex-direction: column; gap: 2px; }
-  .side-list .nav-item { flex: none; gap: 10px; padding: 7px 8px 7px 10px; }
+  .item-row { position: relative; flex: none; }
+  .side-list .nav-item { flex: none; gap: 10px; padding: 7px 36px 7px 10px; }
+  .item-row:hover .nav-item:not([aria-current="true"]) { background: var(--accent-wash); color: var(--ink); }
+  .item-row .item-remove { position: absolute; right: 4px; top: 50%; translate: 0 -50%; width: 28px; height: 28px; opacity: 0; }
+  .item-row:hover .item-remove, .item-row:focus-within .item-remove { opacity: 1; }
   .side-list img { width: 64px; height: 40px; flex: none; object-fit: cover; border-radius: var(--r-xs); background: var(--surface-2); }
   .item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: inherit; }
   .badges { display: flex; flex: none; gap: 3px; }
@@ -294,6 +298,11 @@
   .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--brand-soft); color: var(--ink); outline: none; }
   .menu button:disabled { opacity: .4; cursor: default; }
   .menu button.danger:hover:not(:disabled), .menu button.danger:focus-visible { background: var(--error-wash); color: var(--error); }
+  .menu.history { max-width: min(320px, calc(100vw - 16px)); max-height: min(60vh, 440px); overflow-y: auto; }
+  .menu.history button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu.history button.current { background: var(--brand-soft); color: var(--ink); font-weight: 600; }
+  .menu.history button.future { opacity: .5; }
+  .history-btns { display: inline-flex; gap: 2px; }
   .menu hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--line); }
 
   /* 調整の対象 */
@@ -314,9 +323,12 @@
   .rt-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; padding: 8px 14px; border-top: 1px solid var(--line); transition: background .16s; }
   .rt-row:hover { background: var(--accent-wash); }
   .rt-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-soft); font-size: 12px; }
-  .rt-row output { color: var(--ink-faint); font-size: 11.5px; line-height: 1; font-variant-numeric: tabular-nums; text-align: right; }
+  .rt-num { width: 7ch; padding: 1px 4px; border: 1px solid transparent; border-radius: var(--r-xs); background: none; color: var(--ink-faint); font-size: 11.5px; line-height: 1.3; font-variant-numeric: tabular-nums; text-align: right; cursor: text; }
+  .rt-num:hover:not(:disabled) { border-color: var(--line-strong); }
+  .rt-num:focus { outline: none; border-color: var(--brand); background: var(--field); color: var(--ink); }
+  .rt-row.wide .n::after { content: "拡張"; margin-left: 6px; padding: 1px 5px; border-radius: var(--r-xs); background: var(--brand-soft); color: var(--accent); font: 600 9px/1.4 var(--sans); }
   .rt-row input[type="range"] { grid-column: 1 / 3; width: 100%; margin-top: 2px; }
-  .rt-row.changed .n, .rt-row.changed output { color: var(--accent); }
+  .rt-row.changed .n, .rt-row.changed .rt-num { color: var(--accent); }
   .rt-foot { margin-top: 14px; color: var(--ink-faint); font-size: 11px; line-height: 1.6; }
 
   /* 選択範囲の表示と編集 */
@@ -372,7 +384,8 @@
     .lr .lr-more { opacity: 1; }
     .lr .lr-chevron { width: 28px; }
     input[type="range"] { height: 34px; }
-    #list .nav-item { padding-block: 9px; }
+    #list .nav-item { padding-block: 9px; padding-right: 48px; }
+    .item-row .item-remove { width: 44px; height: 44px; opacity: 1; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
@@ -403,7 +416,7 @@
       </div>
     </div>
     <div class="side-actions">
-      <button class="btn-primary btn-new" id="openFiles" title="写真を選んで開く（Ctrl+O）">
+      <button class="btn-primary btn-new" id="openFiles" title="写真を選んで一覧に追加（Ctrl+O）">
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/></svg>
         写真を開く
       </button>
@@ -449,6 +462,17 @@
           <button type="button" id="editMode" aria-pressed="false">エディット</button>
         </div>
         <div class="seg" id="model" hidden></div>
+        <div class="history-btns" role="group" aria-label="編集の履歴">
+          <button class="icon-btn" id="undo" disabled title="元に戻す（Ctrl+Z）" aria-label="元に戻す">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg>
+          </button>
+          <button class="icon-btn" id="redo" disabled title="やり直す（Ctrl+Y / Ctrl+Shift+Z）" aria-label="やり直す">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg>
+          </button>
+          <button class="icon-btn" id="historyBtn" disabled title="編集の履歴から選んで戻す" aria-label="編集の履歴" aria-haspopup="menu" aria-expanded="false">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          </button>
+        </div>
         <button class="btn-ghost" id="cropBtn" aria-pressed="false" disabled title="写真をトリミングします（C）。元の写真は変わりません" aria-label="トリミング">
           <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M2 6h14a2 2 0 0 1 2 2v14"/></svg>
           <span class="btn-label">トリミング</span>
@@ -595,13 +619,14 @@
 <div id="scrim"></div>
 <div id="drop">
   <div class="drop-inner">
-    <strong>ドロップして写真を開く</strong>
-    <span class="hint">フォルダも開けます。</span>
+    <strong>ドロップして写真を追加</strong>
+    <span class="hint">フォルダも追加できます。</span>
   </div>
 </div>
 
 <script src="/retouch.js"></script>
 <script src="/crop.js"></script>
+<script src="/history.js"></script>
 <script>
 "use strict";
 const $ = (s) => document.querySelector(s);
@@ -676,6 +701,7 @@ const st = {
   tool: "adjust", showMask: false, hoverLayer: null, aiPicking: false, segmenting: false,
   thumbBase: null,                 // レイヤー一覧の縮小画像の元
   rtByPhoto: new Map(),            // 写真ごとのレタッチ（アプリを開いている間だけ覚えておく）
+  historyByPhoto: new Map(), history: null,  // 写真ごとの編集の履歴と、今の写真の履歴
   crop: null, cropping: null, cropByPhoto: new Map(),  // トリミング（適用済み・編集中・写真ごと）
   sample: null, hazeTone: 1,       // 自動レタッチ用に縮小した写真
   compare: false,                  // 「元の写真」を表示中
@@ -787,7 +813,7 @@ uniform sampler2D uSrc; uniform float uDen; uniform float uDenMax;
 // レタッチ（uRt が 0 のときは何もせず、従来と同じ式で出力する）。深度は 1 番のテクスチャ
 uniform sampler2D uInv; uniform sampler2D uMask; uniform int uLayer; uniform int uRt; uniform float uFocus; uniform vec2 uRange; uniform float uHazeTone;
 uniform float uBgStart, uEv, uBgEv, uContrast, uSat, uBgSat, uTemp, uBgTemp, uSplit, uHl, uSh, uVig, uShade, uHaze;
-uniform float uCurveDark, uCurveMid, uCurveLight;
+uniform float uCurveDark, uCurveMid, uCurveLight, uHue, uLight;
 uniform vec4 uFrame;  // 仕上がりの枠（写真全体に対する左上と大きさ、0〜1）
 out vec4 o;
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -798,11 +824,23 @@ float zpos(float i){
   return i <= uFocus ? clamp((uFocus - i) / max(uFocus - uRange.x, floorV), 0., 1.)
                      : -clamp((i - uFocus) / max(uRange.y - uFocus, floorV), 0., 1.);
 }
-float toneCurve(float x) {
+// 100 を超える値（拡張レンジ）は、100 分の効果を重ねがけする。1 回の式にそのまま大きい値を入れると、
+// 明暗が逆転して画が壊れるため。part は i 回目にかける量（絶対値が 1 以下なら、1 回でそのままの値）
+float part(float v, int i){ return sign(v) * clamp(abs(v) - float(i), 0., 1.); }
+const int PARTS = 5;  // retouch.js の WIDE / 100
+float toneCurve(float x, vec3 k) {  // k = (暗部, 中間調, 明部)
   float dark = 1. - smoothstep(0., .5, x);
   float light = smoothstep(.5, 1., x);
   float mid = 1. - dark - light;
-  return clamp(x + x * (1. - x) * .32 * (dark * uCurveDark + mid * uCurveMid + light * uCurveLight), 0., 1.);
+  return clamp(x + x * (1. - x) * .32 * (dark * k.x + mid * k.y + light * k.z), 0., 1.);
+}
+// 色相を t 周だけ回す（HSV の H。いちばん強い成分と弱い成分の大きさは変わらない）
+vec3 rotateHue(vec3 c, float t){
+  float mx = max(c.r, max(c.g, c.b)), d = mx - min(c.r, min(c.g, c.b));
+  if (d <= 0.) return c;
+  float h = mx == c.r ? (c.g - c.b) / d : mx == c.g ? 2. + (c.b - c.r) / d : 4. + (c.r - c.g) / d;
+  vec3 k = clamp(abs(mod(h / 6. + t + vec3(0., 2. / 3., 1. / 3.), 1.) * 6. - 3.) - 1., 0., 1.);
+  return mx - d + d * k;
 }
 // 戻り値は sRGB（ガンマ済み）
 vec3 retouch(vec3 c, vec2 uv, vec2 size){
@@ -821,18 +859,32 @@ vec3 retouch(vec3 c, vec2 uv, vec2 size){
   float t = uTemp + bg * uBgTemp - uSplit * zs;
   c *= vec3(exp2(.3 * t), 1., exp2(-.3 * t));
   float deep = smoothstep(0., 1., zs);
-  c *= 1. - uShade * .65 * deep;
-  c = mix(c, HAZE * uHazeTone, uHaze * .6 * deep);
+  c *= max(0., 1. - uShade * .65 * deep);
+  c = mix(c, HAZE * uHazeTone, min(1., uHaze * .6 * deep));
   // ここから sRGB で: シャドウ/ハイライト・コントラスト・鮮やかさ・周辺減光
   vec3 g = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
-  float L = dot(g, LUMA);
-  g *= 1. + uSh * .6 * (1. - smoothstep(0., .5, L));
-  g *= 1. + uHl * .4 * smoothstep(.5, 1., L);
-  g = clamp(g, 0., 1.);
-  g = uContrast > 0. ? mix(g, g * g * (3. - 2. * g), uContrast) : .5 + (g - .5) * (1. + uContrast * .6);
-  g = vec3(toneCurve(g.r), toneCurve(g.g), toneCurve(g.b));
+  for (int i = 0; i < PARTS; i++) {
+    float sh = part(uSh, i), hl = part(uHl, i);
+    if (sh == 0. && hl == 0.) break;
+    float L = dot(g, LUMA);
+    g *= 1. + sh * .6 * (1. - smoothstep(0., .5, L));
+    g *= 1. + hl * .4 * smoothstep(.5, 1., L);
+    g = clamp(g, 0., 1.);
+  }
+  for (int i = 0; i < PARTS; i++) {
+    float k = part(uContrast, i);
+    if (k == 0.) break;
+    g = k > 0. ? mix(g, g * g * (3. - 2. * g), k) : .5 + (g - .5) * (1. + k * .6);
+  }
+  for (int i = 0; i < PARTS; i++) {
+    vec3 k = vec3(part(uCurveDark, i), part(uCurveMid, i), part(uCurveLight, i));
+    if (k == vec3(0.)) break;
+    g = vec3(toneCurve(g.r, k), toneCurve(g.g, k), toneCurve(g.b, k));
+  }
+  if (uHue != 0.) g = rotateHue(g, uHue);
   float L2 = dot(g, LUMA);
   g = L2 + (g - L2) * max(0., 1. + uSat + bg * uBgSat);
+  if (uLight != 0.) { g = clamp(g, 0., 1.); g = uLight > 0. ? mix(g, vec3(1.), uLight) : g * (1. + uLight); }
   g *= 1. - uVig * .7 * smoothstep(.35, 1., length(((uv - uFrame.xy) / uFrame.zw - .5) * 2.) / 1.4142);  // 切り抜いた枠の四隅に合わせる
   return clamp(g, 0., 1.);
 }
@@ -881,7 +933,7 @@ const prog = link(FS), prog2 = link(FS2), progTile = link(FS_TILE), progDil = li
 const uniforms = (p, names) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)]));
 const U = uniforms(prog, ["uImg","uInv","uOut","uOff","uFocus","uK","uMaxR","uMode","uRange","uLod","uTiles","uTileSize","uQuality","uMaxN","uHi"]);
 const U2 = uniforms(prog2, ["uSrc","uDen","uDenMax","uInv","uMask","uLayer","uRt","uFocus","uRange","uHazeTone","uBgStart","uEv","uBgEv",
-  "uContrast","uSat","uBgSat","uTemp","uBgTemp","uSplit","uHl","uSh","uVig","uShade","uHaze","uCurveDark","uCurveMid","uCurveLight","uFrame"]);
+  "uContrast","uSat","uBgSat","uTemp","uBgTemp","uSplit","uHl","uSh","uVig","uShade","uHaze","uCurveDark","uCurveMid","uCurveLight","uHue","uLight","uFrame"]);
 const UT = uniforms(progTile, ["uInv","uOut","uFocus","uK","uMaxR","uTileSize"]);
 const UD = uniforms(progDil, ["uSrc","uTileSize"]);
 // テクスチャユニット: 0=画像 1=逆深度 2=1パス目結果 3=作業用 4=膨張済みタイル 5=タイル
@@ -1010,7 +1062,8 @@ function pass2(src, fb, vp, opts, layer = null) {
     gl.uniform4f(U2.uFrame, frame.x / st.w, frame.y / st.h, frame.w / st.w, frame.h / st.h);
     for (const [name, key] of [["uBgStart","bgStart"],["uEv","ev"],["uBgEv","bgEv"],["uContrast","contrast"],["uSat","sat"],
       ["uBgSat","bgSat"],["uTemp","temp"],["uBgTemp","bgTemp"],["uSplit","split"],["uHl","hl"],["uSh","sh"],["uVig","vig"],
-      ["uShade","shade"],["uHaze","haze"],["uCurveDark","curveDark"],["uCurveMid","curveMid"],["uCurveLight","curveLight"]]) gl.uniform1f(U2[name], u[key]);
+      ["uShade","shade"],["uHaze","haze"],["uCurveDark","curveDark"],["uCurveMid","curveMid"],["uCurveLight","curveLight"],
+      ["uHue","hue"],["uLight","light"]]) gl.uniform1f(U2[name], u[key]);
   }
   if (layer) {
     gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, layer.tex);
@@ -1089,6 +1142,7 @@ function setFocusPx(x, y) {
   st.focus = invAt(x, y);
   updateStatus();
   render();
+  record("ピント位置", "focus");
 }
 
 function placeMark() {
@@ -1178,6 +1232,7 @@ async function select(i) {
   if (i < 0 || i >= st.photos.length || st.exporting) return;
   if (window.matchMedia("(max-width: 1060px)").matches) closeDrawers();
   st.idx = i; st.focusPx = null; st.focus = null;
+  st.history = null; syncHistory();
   // 読み込みが終わるまで、前の写真の画像と深度で保存や自動レタッチができないようにする
   st.img = null; st.inv = null; $("#save").disabled = true; $("#auto").disabled = true; $("#cropBtn").disabled = true;
   updateStatus();
@@ -1197,6 +1252,7 @@ async function select(i) {
   uploadImage(img); blankInv(); st.inv = null;
   st.sample = makeSample(img); st.hazeTone = Retouch.hazeTone(st.sample.rgba);
   st.thumbBase = makeThumbBase(img); renderLayers();
+  openHistory(p);
   $("#cropBtn").disabled = false;
   layout(); updateStatus();
   loadDepth();
@@ -1209,6 +1265,7 @@ const ICON = {
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>',
   eyeOff: '<path d="M4 4l16 16"/><path d="M10 6.2A11 11 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3 3.6M6.5 7.6A17 17 0 0 0 2 12s3.5 6 10 6a10 10 0 0 0 4-.8"/>',
   more: '<path d="M5.5 12h.01M12 12h.01M18.5 12h.01" stroke-width="3"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   folder: '<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2h8.5A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5v-10Z"/>',
 };
@@ -1244,6 +1301,7 @@ function newLayer(name) {
   const scale = 512 / Math.max(st.w, st.h);
   mask.width = Math.max(1, Math.round(st.w * scale)); mask.height = Math.max(1, Math.round(st.h * scale));
   const layer = { uid: ++layerSerial, name, mask, rt: Retouch.defaults(), visible: true, group: "" };
+  touchMask(layer);
   uploadMask(layer); return layer;
 }
 function nextName(prefix) {
@@ -1275,7 +1333,7 @@ function moveTarget(layer, delta, wholeGroup = false) {
 function moveLayer(layer, delta, wholeGroup = false) {
   const m = moveTarget(layer, delta, wholeGroup); if (!m) return;
   m.list.splice(m.to, 0, ...m.list.splice(m.from, 1));
-  arrange(m.blocks); commitLayers();
+  arrange(m.blocks); commitLayers("レイヤーの並び替え");
 }
 
 // ----- 選択 -----
@@ -1398,7 +1456,7 @@ function itemRow(layer) {
   thumb.onpointerenter = () => { st.hoverLayer = layer; updateMaskPreview(); };
   thumb.onpointerleave = () => { st.hoverLayer = null; updateMaskPreview(); };
   const eye = iconButton(layer.visible ? "eye" : "eyeOff", "lr-eye", `${layer.name}を${layer.visible ? "非表示" : "表示"}にする`, `e${layer.uid}`);
-  eye.onclick = () => { layer.visible = !layer.visible; commitLayers(); };
+  eye.onclick = () => { layer.visible = !layer.visible; commitLayers(`${layer.name}を${layer.visible ? "表示" : "非表示"}`); };
   row.append(eye, menuButton(row, layer.name, `m${layer.uid}`, () => layerMenu(layer)));
   return row;
 }
@@ -1416,7 +1474,7 @@ function groupRow(group, members) {
   main.onclick = () => selectGroup(group);
   main.ondblclick = () => startRenameGroup(group);
   const eye = iconButton(shown ? "eye" : "eyeOff", "lr-eye", `${group}をまとめて${shown ? "非表示" : "表示"}にする`, "e" + key);
-  eye.onclick = () => { members.forEach((l) => { l.visible = !shown; }); commitLayers(); };
+  eye.onclick = () => { members.forEach((l) => { l.visible = !shown; }); commitLayers(`${group}を${shown ? "非表示" : "表示"}`); };
   row.append(eye, menuButton(row, group, "m" + key, () => groupMenu(group)));
   return row;
 }
@@ -1453,7 +1511,7 @@ function syncLayers() {
   $("#layerAdd").disabled = !st.img;
   syncMaskUI();
 }
-function commitLayers() { saveRt(); renderLayers(); render(); }
+function commitLayers(label) { saveRt(); renderLayers(); render(); record(label); }
 
 // ----- 名前の変更 -----
 function inlineRename(row, current, apply) {
@@ -1482,20 +1540,20 @@ function inlineRename(row, current, apply) {
   input.focus(); input.select();
 }
 function startRename(layer) {
-  inlineRename(rowOf(layer), layer.name, (name) => { layer.name = name; saveRt(); });
+  inlineRename(rowOf(layer), layer.name, (name) => { layer.name = name; saveRt(); record("レイヤー名の変更"); });
 }
 function startRenameGroup(group) {
   inlineRename(groupRowOf(group), group, (name) => {
     if (membersOf(name).length) return toast("同じ名前のグループがあります", true);
     membersOf(group).forEach((l) => { l.group = name; });
     if (st.collapsed.delete(group)) st.collapsed.add(name);
-    saveRt();
+    saveRt(); record("グループ名の変更");
   });
 }
 
 // ----- 追加・削除・グループ・結合 -----
 function addLayer(layer) {
-  st.layers.push(layer); saveRt(); selectLayer(layer); renderLayers();
+  st.layers.push(layer); saveRt(); selectLayer(layer); renderLayers(); record(`${layer.name}を追加`);
   rowOf(layer)?.scrollIntoView({ block: "nearest" });
 }
 function addPaintLayer() {
@@ -1508,7 +1566,7 @@ function invertLayer(src) {
   c.fillStyle = "white"; c.fillRect(0, 0, layer.mask.width, layer.mask.height);
   c.globalCompositeOperation = "destination-out"; c.drawImage(src.mask, 0, 0);
   c.globalCompositeOperation = "source-over";
-  uploadMask(layer); addLayer(layer);
+  touchMask(layer); uploadMask(layer); addLayer(layer);
   st.showMask = true; syncMaskUI(); updateMaskPreview();
 }
 function deleteLayers(layers) {
@@ -1517,14 +1575,17 @@ function deleteLayers(layers) {
   const removed = layers.map((layer) => ({ layer, at: all.indexOf(layer) })).sort((a, b) => a.at - b.at);
   if (layers.includes(st.selectedLayer)) selectLayer(null);
   for (const { layer } of removed) { all.splice(all.indexOf(layer), 1); st.selection.delete(layer); freeMask(layer); }
-  commitLayers();
+  commitLayers(removed.length > 1 ? `${removed.length}件のレイヤーを削除` : `${removed[0].layer.name}を削除`);
   const label = removed.length > 1 ? `${removed.length}件のレイヤーを削除しました` : `「${removed[0].layer.name}」を削除しました`;
   toast(label, false, { label: "元に戻す", run: () => {
     if (st.exporting) return;
-    for (const { layer, at } of removed) { uploadMask(layer); all.splice(Math.min(at, all.length), 0, layer); }
+    for (const { layer, at } of removed) {
+      if (all.some((l) => l.uid === layer.uid)) continue;  // 履歴の「元に戻す」で、もう戻っている
+      uploadMask(layer); all.splice(Math.min(at, all.length), 0, layer);
+    }
     // 別の写真に移っていても配列は同じなので、その写真を開き直すと戻っている
     st.layerByPhoto.set(photo.id, all);
-    if (st.layers === all) { arrange(); commitLayers(); }
+    if (st.layers === all) { arrange(); commitLayers("削除の取り消し"); }
   } });
 }
 function groupSelected() {
@@ -1533,9 +1594,9 @@ function groupSelected() {
   const name = `グループ ${n}`;
   layers.forEach((l) => { l.group = name; });
   st.collapsed.delete(name);
-  arrange(); commitLayers(); startRenameGroup(name);
+  arrange(); commitLayers("グループ化"); startRenameGroup(name);
 }
-function ungroup(layers) { layers.forEach((l) => { l.group = ""; }); arrange(); commitLayers(); }
+function ungroup(layers) { layers.forEach((l) => { l.group = ""; }); arrange(); commitLayers("グループ解除"); }
 // 結合すると見た目が変わる組み合わせは、理由を返して結合させない（重なりは実行時に調べる）
 function mergeBlocker(layers) {
   if (layers.length < 2) return "2つ以上のレイヤーを選んでください";
@@ -1560,7 +1621,7 @@ function mergeSelected() {
   }
   const ctx = first.mask.getContext("2d");
   for (const l of rest) { ctx.drawImage(l.mask, 0, 0); st.layers.splice(st.layers.indexOf(l), 1); freeMask(l); }
-  uploadMask(first); selectLayer(first); commitLayers();
+  touchMask(first); uploadMask(first); selectLayer(first); commitLayers("レイヤーの結合");
 }
 
 // ----- メニュー -----
@@ -1571,12 +1632,12 @@ function closeMenu(refocus = false) {
   box.remove(); anchor.setAttribute("aria-expanded", "false");
   if (refocus && anchor.isConnected) anchor.focus();
 }
-function openMenu(anchor, items, point) {
+function openMenu(anchor, items, point, cls = "") {
   closeMenu();
-  const box = el("div", "menu"); box.setAttribute("role", "menu");
+  const box = el("div", ("menu " + cls).trim()); box.setAttribute("role", "menu");
   for (const item of items) {
     if (!item) { box.append(el("hr")); continue; }
-    const b = el("button", item.danger ? "danger" : "", item.label); b.type = "button"; b.setAttribute("role", "menuitem");
+    const b = el("button", item.danger ? "danger" : item.cls ?? "", item.label); b.type = "button"; b.setAttribute("role", "menuitem");
     b.disabled = !!item.disabled;
     b.onclick = () => { closeMenu(true); item.run(); };
     box.append(b);
@@ -1726,7 +1787,7 @@ function paint(e) {
   c.strokeStyle = "white"; c.lineWidth = +$("#brushSize").value * layer.mask.width / r.width; c.lineCap = "round"; c.lineJoin = "round";
   c.beginPath(); c.moveTo(...(stroke.last ?? [x, y])); c.lineTo(x + .01, y); c.stroke();
   c.globalCompositeOperation = "source-over";
-  stroke.last = [x, y]; uploadMask(layer); saveRt(); render();
+  stroke.last = [x, y]; touchMask(layer); uploadMask(layer); saveRt(); render();
 }
 cv.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || !paintTool()) return;
@@ -1737,6 +1798,7 @@ cv.addEventListener("pointerleave", () => { ringAt = null; placeRing(); });
 for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) cv.addEventListener(type, () => {
   if (!stroke.on) return;
   stroke.on = false; stroke.last = null;
+  record(`${st.selectedLayer?.name ?? "レイヤー"}の範囲を編集`);
   const layer = st.selectedLayer, thumb = layer && rowOf(layer)?.querySelector(".lr-thumb");
   if (thumb) drawThumb(thumb, layer);
 });
@@ -1860,6 +1922,7 @@ function endCrop(apply) {
     const rect = Crop.round(st.cropping.rect, st.w, st.h), p = st.photos[st.idx];
     st.crop = Crop.isFull(rect, st.w, st.h) ? null : rect;
     if (p) { if (st.crop) st.cropByPhoto.set(p.id, st.crop); else st.cropByPhoto.delete(p.id); }
+    record(st.crop ? "トリミング" : "トリミングを解除");
   }
   st.cropping = null; cropDrag = null;
   syncCrop(); updateStatus();
@@ -1937,6 +2000,126 @@ function layerKey(e) {
   return false;
 }
 
+// ---------- 編集の履歴 ----------
+// 写真ごとに、アプリを開いている間だけ覚える。1 件は「操作した直後の状態」で、戻すときはその状態に置き換える。
+// 範囲（mask）の画像は大きいので、変わっていない間は同じ控えを使い回す
+let maskSerial = 0;
+function touchMask(layer) { layer.maskId = ++maskSerial; layer.snap = null; }
+function copyCanvas(src) {
+  const c = document.createElement("canvas"); c.width = src.width; c.height = src.height;
+  c.getContext("2d").drawImage(src, 0, 0);
+  return c;
+}
+const defaultFocus = () => [st.w >> 1, Math.round(st.h * 0.45)];
+function snapshot() {
+  return {
+    rt: { ...st.baseRt },
+    layers: st.layers.map((l) => ({ uid: l.uid, name: l.name, group: l.group, visible: l.visible, rt: { ...l.rt },
+      maskId: l.maskId, snap: (l.snap ??= copyCanvas(l.mask)) })),
+    selected: st.selectedLayer?.uid ?? 0,
+    crop: st.crop && { ...st.crop }, focus: st.focusPx && [...st.focusPx],
+    aperture: st.aperture, hi: st.hi,
+  };
+}
+// 同じ状態かを比べる文字列（どのレイヤーを選んでいるかは、編集ではないので含めない）
+const signature = (s) => JSON.stringify([s.rt, s.layers.map((l) => [l.uid, l.name, l.group, l.visible, l.rt, l.maskId]),
+  s.crop, s.focus ?? defaultFocus(), s.aperture, s.hi]);
+function record(label, key = null) {
+  if (!st.history || !st.img || !label) return;
+  const state = snapshot();
+  EditHistory.record(st.history, { label, key, state, sig: signature(state) }, Date.now());
+  syncHistory();
+}
+// 写真を開いたとき。前に開いた写真なら、ピント位置も前のままにする
+function openHistory(p) {
+  let h = st.historyByPhoto.get(p.id);
+  if (h) {
+    st.focusPx = EditHistory.current(h).state.focus;
+    // ボケの強さは写真をまたいで共通なので、今の値を現在の状態にする
+    const state = snapshot();
+    EditHistory.rebase(h, state, signature(state));
+  } else {
+    const state = snapshot();
+    h = EditHistory.create({ label: "開いたとき", key: null, state, sig: signature(state) });
+    st.historyByPhoto.set(p.id, h);
+  }
+  st.history = h; syncHistory();
+}
+function syncHistory() {
+  const h = st.history;
+  $("#undo").disabled = !h || h.pos === 0;
+  $("#redo").disabled = !h || h.pos === h.entries.length - 1;
+  $("#historyBtn").disabled = !h || h.entries.length < 2;
+}
+function restore(s, target) {
+  closeMenu(); setAiPicking(false);
+  const old = new Map(st.layers.map((l) => [l.uid, l]));
+  const next = s.layers.map((saved) => {
+    let layer = old.get(saved.uid);
+    old.delete(saved.uid);
+    const same = layer && layer.maskId === saved.maskId;
+    if (!layer) layer = { uid: saved.uid, mask: copyCanvas(saved.snap), tex: null };
+    else if (!same) {
+      const c = layer.mask.getContext("2d");
+      c.clearRect(0, 0, layer.mask.width, layer.mask.height); c.drawImage(saved.snap, 0, 0);
+    }
+    Object.assign(layer, { name: saved.name, group: saved.group, visible: saved.visible, rt: { ...saved.rt }, maskId: saved.maskId, snap: saved.snap });
+    if (!same || !layer.tex) uploadMask(layer);
+    return layer;
+  });
+  for (const layer of old.values()) freeMask(layer);
+  st.layers.splice(0, st.layers.length, ...next);  // 写真ごとの保存先と同じ配列のまま、中身を入れ替える
+  st.baseRt = { ...s.rt };
+  st.selectedLayer = next.find((l) => l.uid === target) ?? null;
+  st.rt = st.selectedLayer ? st.selectedLayer.rt : st.baseRt;
+  st.selection = new Set(st.selectedLayer ? [st.selectedLayer] : []);
+  st.tool = "adjust"; st.showMask = false; st.hoverLayer = null;
+  $("#rtNotes").textContent = "";
+  const p = st.photos[st.idx];
+  st.crop = s.crop && { ...s.crop };
+  if (st.crop) st.cropByPhoto.set(p.id, st.crop); else st.cropByPhoto.delete(p.id);
+  st.aperture = s.aperture; st.hi = s.hi;
+  $("#ap").value = s.aperture; $("#hi").value = s.hi; syncBokeh();
+  st.focusPx = s.focus && [...s.focus];
+  if (st.inv) { st.focusPx ??= defaultFocus(); st.focus = invAt(...st.focusPx); }
+  saveRt(); syncPanel(); renderLayers(); updateStatus(); layout(); render();
+}
+// 履歴の index 番目の状態にする。変わった対象（レイヤーか写真全体）を、調整の対象にして見せる
+function goHistory(index) {
+  const h = st.history;
+  if (!h || !st.img || st.exporting || st.cropping || stroke.on || lasso) return;
+  const from = h.pos;
+  if (index === from || index < 0 || index >= h.entries.length) return;
+  const changed = h.entries[index > from ? index : index + 1];
+  const target = changed.state.selected;
+  const { state, label } = EditHistory.go(h, index);
+  restore(state, target);
+  syncHistory();
+  toast(index === from - 1 ? `元に戻しました · ${changed.label}`
+    : index === from + 1 ? `やり直しました · ${label}` : `履歴を移動しました · ${label}`);
+}
+const undo = () => goHistory((st.history?.pos ?? 0) - 1);
+const redo = () => goHistory((st.history?.pos ?? 0) + 1);
+function openHistoryMenu() {
+  const h = st.history; if (!h || st.cropping) return;
+  const items = h.entries.map((entry, i) => ({
+    label: entry.label, cls: i === h.pos ? "current" : i > h.pos ? "future" : "", run: () => goHistory(i),
+  })).reverse();  // 新しい順
+  openMenu($("#historyBtn"), items, null, "history");
+  menu?.box.querySelector(".current")?.focus();
+}
+// Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z。処理したら true（文字の入力欄では、入力欄の取り消しを優先する）
+function historyKey(e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.target.matches("input:not([type=range]):not([type=checkbox]), textarea")) return false;
+  const key = e.key.toLowerCase();
+  if (key === "z") { if (e.shiftKey) redo(); else undo(); return true; }
+  if (key === "y") { redo(); return true; }
+  return false;
+}
+$("#undo").onclick = undo;
+$("#redo").onclick = redo;
+$("#historyBtn").onclick = openHistoryMenu;
+
 // ---------- レタッチ ----------
 // 写真ごとの値は、アプリを開いている間だけ覚えておく（元の写真ファイルは変えない。保存した画像にだけ反映される）
 function loadRt(p) {
@@ -1968,7 +2151,7 @@ function buildPanel() {
     button.title = "現在のレタッチをこの仕上がりに置き換えます";
     button.onclick = () => {
       showResult(); st.rt = Retouch.applyPreset(st.rt, preset); saveRt(); syncPanel(); syncLayers();
-      $("#rtNotes").textContent = ""; render();
+      $("#rtNotes").textContent = ""; render(); record(`プリセット：${preset.name}`);
     };
     choices.appendChild(button);
   }
@@ -1982,27 +2165,49 @@ function buildPanel() {
       row.className = "rt-row"; row.dataset.id = id;
       row.title = (tip ? tip + "\n" : "") + "ダブルクリックで初期値に戻す";
       const n = document.createElement("span"); n.className = "n"; n.textContent = name;
-      const out = document.createElement("output");
+      const num = document.createElement("input"); num.type = "text"; num.className = "rt-num";
+      num.autocomplete = "off"; num.spellcheck = false;
+      num.setAttribute("aria-label", `${name}の数値`);
+      num.title = `クリックして数値を入力（${Retouch.limits(id).join(" 〜 ")}）`;
       const inp = document.createElement("input"); inp.type = "range"; inp.min = lo; inp.max = hi; inp.step = 1;
       inp.setAttribute("aria-label", name);
-      inp.oninput = () => { showResult(); st.rt[id] = +inp.value; saveRt(); syncRow(row, id); syncLayers(); render(); };
-      row.ondblclick = () => { st.rt[id] = Retouch.defaults()[id]; saveRt(); syncRow(row, id); syncLayers(); render(); };
-      row.append(n, out, inp);
+      const apply = (value, keepRange) => { showResult(); st.rt[id] = value; saveRt(); syncRow(row, id, keepRange); syncLayers(); render(); };
+      const done = () => record(rtLabel(name, st.rt[id]), `rt:${st.selectedLayer?.uid ?? 0}:${id}`);
+      inp.oninput = () => apply(+inp.value, true);  // ドラッグ中は幅を変えない（つまみが飛ぶため）
+      inp.onchange = () => { syncRow(row, id); done(); };  // 離したときに、拡張レンジへ切り替える
+      num.onfocus = () => num.select();
+      num.onchange = () => {
+        const value = Retouch.parseValue(id, num.value);
+        if (value === null) return syncRow(row, id);
+        apply(value); done();
+      };
+      num.onkeydown = (e) => {
+        if (e.isComposing) return;
+        if (e.key === "Enter") { e.preventDefault(); num.blur(); }
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); syncRow(row, id); num.blur(); }
+      };
+      row.ondblclick = (e) => { if (e.target !== num) { apply(Retouch.defaults()[id]); done(); } };
+      row.append(n, num, inp);
       card.appendChild(row);
     }
     body.appendChild(card);
   }
   const foot = document.createElement("div");
   foot.className = "rt-foot";
-  foot.textContent = "スライダーをダブルクリックすると初期値に戻ります。";
+  foot.textContent = "スライダーをダブルクリックすると初期値に戻ります。つまみを端まで動かして離すと、より大きい値まで動かせます。数値はクリックして直接入力もできます。";
   body.appendChild(foot);
 }
-function syncRow(row, id) {
+const rtLabel = (name, v) => `${st.selectedLayer ? st.selectedLayer.name + "：" : ""}${name} ${v > 0 ? "+" : ""}${v}`;
+function syncRow(row, id, keepRange = false) {
   const v = st.rt[id], def = Retouch.defaults()[id];
-  const inp = row.querySelector("input");
+  const inp = row.querySelector("input[type=range]");
+  if (!keepRange) {
+    [inp.min, inp.max] = Retouch.sliderRange(id, v);
+    row.classList.toggle("wide", +inp.max > Retouch.ITEMS.find((it) => it[0] === id)[3]);
+  }
   inp.value = v;
   fillRange(inp);
-  row.querySelector("output").textContent = v > 0 && def === 0 ? "+" + v : v;
+  row.querySelector(".rt-num").value = v > 0 && def === 0 ? "+" + v : String(v);
   row.classList.toggle("changed", v !== def);
 }
 function syncPanel() {
@@ -2032,7 +2237,7 @@ function autoRetouch() {
   }
   if (!z.length) return;
   const { values, notes } = Retouch.suggest({ rgba: Uint8ClampedArray.from(pixels), z: Float32Array.from(z) }, st.rt.bgStart);
-  showResult(); st.rt = values; saveRt(); syncPanel(); syncLayers(); render();
+  showResult(); st.rt = values; saveRt(); syncPanel(); syncLayers(); render(); record("自動レタッチ");
   const box = $("#rtNotes"); box.textContent = "";
   for (const t of notes.length ? notes : ["この写真は大きく直すところがありませんでした"]) {
     const d = document.createElement("div"); d.textContent = "・" + t; box.appendChild(d);
@@ -2040,6 +2245,7 @@ function autoRetouch() {
 }
 function resetRetouch() {
   st.rt = Retouch.defaults(); saveRt(); syncPanel(); syncLayers(); $("#rtNotes").textContent = ""; render();
+  record("レタッチをリセット");
 }
 // 押している間だけ、ボケもレタッチも無い元の写真を見せる
 function setCompare(on) {
@@ -2122,6 +2328,7 @@ function showEmpty(on) {
   $("#hold").disabled = on; $("#rtReset").disabled = on;
   if (on) {
     endCrop(false); st.crop = null; $("#cropBtn").disabled = true;
+    st.history = null; syncHistory();
     st.token++; st.img = null; st.idx = -1; st.inv = null; st.w = 0; st.sample = null;
     st.layers = []; st.selectedLayer = null; st.selection = new Set(); st.baseRt = st.rt = Retouch.defaults(); st.thumbBase = null;
     setAiPicking(false); renderLayers(); syncPanel();
@@ -2139,11 +2346,7 @@ function applyState(j, reloadList = true) {
   $("#outDir").title = `保存先: ${j.out_dir}（クリックで変更）`;
   if (!reloadList) return;
   st.photos = j.photos;
-  const src = j.source;
-  $("#srcInfo").textContent = src.mode === "folder" ? `フォルダ · ${j.photos.length}枚` : (j.photos.length ? `${j.photos.length}枚の写真` : "写真が選ばれていません");
-  $("#srcInfo").title = src.folder || "";
-  $("#listCount").textContent = j.photos.length;
-  $("#listCount").hidden = !j.photos.length;
+  showListInfo(j.source);
   const list = $("#list"); list.innerHTML = "";
   j.photos.forEach((p, i) => {
     const d = document.createElement("button"); d.type = "button"; d.className = "item nav-item"; d.title = p.path;
@@ -2156,12 +2359,44 @@ function applyState(j, reloadList = true) {
       badges.appendChild(b);
     }
     d.append(img, name, badges);
-    d.onclick = () => select(i);
-    list.appendChild(d); refreshBadges(i);
+    // 写真を外すと順番がずれるので、番号はクリックしたときに調べる
+    d.onclick = () => select(st.photos.indexOf(p));
+    const remove = iconButton("close", "item-remove", `一覧から外す：${p.name}`, "");
+    remove.title = "一覧から外す（写真のファイルは削除しません）";
+    remove.onclick = () => removePhoto(p.id);
+    const row = el("div", "item-row");
+    row.append(d, remove);
+    list.appendChild(row); refreshBadges(i);
   });
   showEmpty(!j.photos.length);
-  if (j.photos.length) select(0);
+  // 追加したときは、サーバーが指定した写真（j.selected）を選ぶ
+  if (j.photos.length) select(Math.max(0, j.photos.findIndex((p) => p.id === j.selected)));
 }
+function showListInfo(src) {
+  const n = st.photos.length;
+  $("#srcInfo").textContent = src.mode === "folder" ? `フォルダ · ${n}枚` : (n ? `${n}枚の写真` : "写真が選ばれていません");
+  $("#srcInfo").title = src.folder || "";
+  $("#listCount").textContent = n;
+  $("#listCount").hidden = !n;
+}
+// 一覧から外すだけで、写真のファイルは消さない。レタッチなどは写真の ID ごとに残るので、
+// アプリを開いている間は、追加し直せば元どおりになる
+const removePhoto = (id) => guarded(async () => {
+  if (st.exporting) return;
+  const j = await post("/api/remove-photo", { id });
+  const i = st.photos.findIndex((p) => p.id === id);
+  if (i < 0) return;
+  const row = $("#list").children[i], hadFocus = row.contains(document.activeElement);
+  const [removed] = st.photos.splice(i, 1);
+  row.remove();
+  showListInfo(j.source);
+  // 表示中の写真を外したときだけ、隣の写真に切り替える（ほかの写真は読み込み直さない）
+  if (!st.photos.length) showEmpty(true);
+  else if (i === st.idx) select(Math.min(i, st.photos.length - 1));
+  else if (i < st.idx) st.idx--;
+  if (hadFocus) $("#list").children[Math.min(i, st.photos.length - 1)]?.querySelector(".item").focus();
+  toast(`一覧から外しました · ${removed.name}`);
+});
 
 async function post(url, body) {
   const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -2178,10 +2413,15 @@ function askPaths(msg, def = "") {
 async function guarded(fn) {
   try { await fn(); } catch (e) { busy(null); toast("操作できませんでした。" + e.message, true); }
 }
+// 「写真を開く」とドロップは、今の一覧に追加する
+async function addPhotos(paths) {
+  busy("写真を読み込み中");
+  const j = await post("/api/add-photos", { paths });
+  busy(null); applyState(j);
+}
 const pickFiles = () => guarded(async () => {
   const paths = native() ? await native().pick_files() : askPaths("写真のパス（複数はセミコロン区切り）");
-  if (!paths.length) return;
-  applyState(await post("/api/open-files", { paths }));
+  if (paths.length) await addPhotos(paths);
 });
 const pickFolder = () => guarded(async () => {
   const p = native() ? await native().pick_folder(null) : askPaths("フォルダのパス")[0];
@@ -2200,9 +2440,7 @@ const pickOut = () => guarded(async () => {
 const openDropped = (paths) => guarded(async () => {
   if (st.exporting) return;
   if (!paths.length) throw new Error("ドロップされたファイルの場所を取得できませんでした");
-  busy("写真を読み込み中");
-  const j = await post("/api/open-drop", { paths });
-  busy(null); applyState(j);
+  await addPhotos(paths);
 });
 const isFileDrag = (e) => e.dataTransfer?.types.includes("Files");
 let dropTimer = 0;
@@ -2265,6 +2503,8 @@ function syncBokeh() {
 }
 $("#ap").oninput = (e) => { st.aperture = +e.target.value; syncBokeh(); render(); };
 $("#hi").oninput = (e) => { st.hi = +e.target.value; syncBokeh(); render(); };
+$("#ap").onchange = () => record(`ボケ ${st.aperture}`, "ap");
+$("#hi").onchange = () => record(`光のボケ ${st.hi}`, "hi");
 syncBokeh();
 $("#showDepth").onchange = render;
 $("#save").onclick = save;
@@ -2288,6 +2528,7 @@ window.addEventListener("blur", () => setCompare(false));
 window.addEventListener("keydown", (e) => {
   if (st.exporting) { e.preventDefault(); return; }
   if (cropKey(e)) { e.preventDefault(); return; }
+  if (historyKey(e)) { e.preventDefault(); return; }
   if (layerKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape") closeDrawers();
   if (e.key === "ArrowDown" && !e.target.matches("input, select")) { e.preventDefault(); select(st.idx + 1); }

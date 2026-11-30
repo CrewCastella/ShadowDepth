@@ -93,18 +93,6 @@ def _is_photo(p: Path) -> bool:
     return p.suffix.lower() in EXTS and p.is_file()
 
 
-def open_files(paths: list[str]) -> None:
-    files = [Path(x).resolve() for x in paths]
-    files = [p for p in files if _is_photo(p)]
-    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    with _state_lock:
-        _photos.clear()
-        _photos.update({_pid(p): p for p in files})
-        _source.update(mode="files", folder=None)
-    if files:
-        _save_settings(last_dir=str(files[0].parent))
-
-
 def open_folder(folder: str) -> None:
     root = Path(folder).resolve()
     if not root.is_dir():
@@ -118,19 +106,35 @@ def open_folder(folder: str) -> None:
     _save_settings(last_dir=str(root))
 
 
-def open_dropped(paths: list[str]) -> bool:
-    """ドロップされたファイル・フォルダを開く。写真が無ければ今の一覧を残して False。"""
+def add_photos(paths: list[str]) -> str | None:
+    """選んだ・ドロップしたファイルやフォルダの写真を、今の一覧の後ろに追加する。
+
+    戻り値は画面で選ぶ写真の id（追加した先頭。すべて一覧にあれば、その先頭）。写真が無ければ None。
+    """
     items = [Path(x).resolve() for x in paths]
-    if len(items) == 1 and items[0].is_dir():
-        if not any(_is_photo(p) for p in items[0].rglob("*")):
-            return False
-        open_folder(str(items[0]))
-        return True
     files = [p for x in items for p in (x.rglob("*") if x.is_dir() else [x]) if _is_photo(p)]
     if not files:
-        return False
-    open_files([str(p) for p in files])
-    return True
+        return None
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    found = {_pid(p): p for p in files}
+    folder = items[0] if len(items) == 1 and items[0].is_dir() else None
+    with _state_lock:
+        added = [pid for pid in found if pid not in _photos]
+        if not _photos and folder:
+            _source.update(mode="folder", folder=str(folder))
+        elif added:
+            _source.update(mode="files", folder=None)
+        _photos.update({pid: found[pid] for pid in added})
+    _save_settings(last_dir=str(folder or files[0].parent))
+    return added[0] if added else next(iter(found))
+
+
+def remove_photo(pid: str) -> None:
+    """写真を一覧から外す。ファイルは削除しない。"""
+    with _state_lock:
+        _photos.pop(pid, None)
+        if not _photos:
+            _source.update(mode="files", folder=None)
 
 
 def state() -> dict:
@@ -144,7 +148,8 @@ def state() -> dict:
                     "downloaded": m.is_downloaded()} for m in depth.MODELS.values()],
         "photos": [
             {"id": pid, "name": p.name, "path": str(p),
-             "cached": {k: depth_cache_path(p, k).exists() for k in depth.MODELS}}
+             # 一覧に残っている間にファイルが消されても、一覧の操作は続けられるようにする
+             "cached": {k: p.is_file() and depth_cache_path(p, k).exists() for k in depth.MODELS}}
             for pid, p in items
         ],
     }
@@ -232,7 +237,7 @@ class Handler(security.GuardedHandler):
         try:
             if url.path in ("/", "/index.html"):
                 return self._file(APP_DIR / "static" / "index.html", "text/html; charset=utf-8", False)
-            if url.path in ("/retouch.js", "/crop.js"):
+            if url.path in ("/retouch.js", "/crop.js", "/history.js"):
                 return self._file(APP_DIR / "static" / url.path[1:], "text/javascript; charset=utf-8", False)
             if url.path == "/favicon.ico":
                 return self._file(APP_DIR / "shadowdepth.ico", "image/x-icon")
@@ -263,12 +268,13 @@ class Handler(security.GuardedHandler):
         url = urllib.parse.urlparse(self.path)
         q = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         try:
-            if url.path == "/api/open-files":
-                open_files(self._body_json().get("paths", []))
-                return self._json(state())
-            if url.path == "/api/open-drop":
-                if not open_dropped(self._body_json().get("paths", [])):
+            if url.path == "/api/add-photos":
+                selected = add_photos(self._body_json().get("paths", []))
+                if selected is None:
                     return self._json({"error": "PNG / JPG の写真が見つかりません"}, 400)
+                return self._json(state() | {"selected": selected})
+            if url.path == "/api/remove-photo":
+                remove_photo(self._body_json()["id"])
                 return self._json(state())
             if url.path == "/api/open-folder":
                 open_folder(self._body_json()["path"])
