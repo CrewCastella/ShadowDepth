@@ -18,12 +18,16 @@ Windows アプリです。VRChat の写真を想定しています。
 - Windows 11（Windows 10 は未確認）
 - GPU を推奨
 
+> [!WARNING]
+> **NVIDIA（CUDA）と Intel Arc は検証していません。** 開発者はどちらの GPU でも、インストールも動作も
+> 試していません。インストーラは対応する PyTorch を選びますが、動くとは限りません。
+
 | GPU | インストーラが入れるもの | 動作確認 |
 |---|---|---|
-| NVIDIA | CUDA 版 PyTorch（ドライバの版に合わせて自動選択） | 未確認 |
+| NVIDIA | CUDA 版 PyTorch（ドライバの版に合わせて自動選択） | **未検証** |
 | AMD Radeon RX 9070 / 9060 シリーズ、AI PRO R9700 など | ROCm 版 PyTorch 2.15 (ROCm 10.2.0) | RX 9070 XT で、インストールから保存まで確認済み。ほかの型番は未確認 |
 | AMD Radeon RX 7900 / 7800 / 7700 シリーズ | 同上 | 未確認 |
-| Intel Arc | XPU 版 PyTorch | 未確認 |
+| Intel Arc | XPU 版 PyTorch | **未検証** |
 | 上記以外、GPU なし | CPU 版 PyTorch | とても遅い（開発機の CPU 処理では 1 枚に約 5 分。CPU 版 PyTorch での速度は未確認） |
 
 ほかの Radeon は自動では CPU 版になります。ROCm を試す場合は、下の「インストーラのオプション」を参照してください。
