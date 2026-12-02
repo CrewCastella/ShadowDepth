@@ -163,7 +163,8 @@ def segment(path, inverse_depth, points):
         """Return mask logits (prompts, 3, h, w) and confidences (prompts, 3) at the size of rgb."""
         inputs = _processor(images=rgb, return_tensors="pt", **prompt)
         original_sizes, reshaped_sizes = inputs["original_sizes"], inputs["reshaped_input_sizes"]
-        prompts = {k: inputs[k].to(_model.device) for k in ("input_points", "input_boxes") if k in inputs}
+        # 座標は float64 で返ってくるが、Mac (MPS) は float64 を扱えないので float32 にする
+        prompts = {k: inputs[k].to(_model.device, torch.float32) for k in ("input_points", "input_boxes") if k in inputs}
         with torch.inference_mode():
             result = _model(image_embeddings=embeddings, multimask_output=True, **prompts)
         logits = _processor.image_processor.post_process_masks(

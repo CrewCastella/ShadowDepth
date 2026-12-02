@@ -1,8 +1,9 @@
-"""ShadowDepth のセットアップ（install.ps1 から呼ばれる。標準ライブラリだけで動く）。
+"""ShadowDepth のセットアップ（install.ps1 / install.command から呼ばれる。標準ライブラリだけで動く）。
 
 GPU を調べて、合った PyTorch と依存パッケージを .venv に入れ、モデルを取得して動作を確かめる。
+Mac（Apple Silicon）では、GPU の判定は要らず、MPS 対応の PyTorch を入れる。
 
-usage: python installer/setup.py [--backend auto|nvidia|amd|intel|cpu] [--gfx gfx1201]
+usage: python installer/setup.py [--backend auto|nvidia|amd|intel|apple|cpu] [--gfx gfx1201]
                                  [--skip-model] [--no-shortcut] [--dry-run]
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -20,10 +22,13 @@ import traceback
 from dataclasses import dataclass
 from pathlib import Path
 
+IS_WINDOWS = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+
 ROOT = Path(__file__).resolve().parents[1]
 LOG = ROOT / "cache" / "setup.log"
 VENV = ROOT / ".venv"
-VENV_PYTHON = VENV / "Scripts" / "python.exe"
+VENV_PYTHON = VENV / "Scripts" / "python.exe" if IS_WINDOWS else VENV / "bin" / "python"
 MARKER = VENV / "shadowdepth-backend.txt"  # このインストーラが作った環境の目印
 PYTHON_VERSION = "3.12"
 
@@ -39,8 +44,9 @@ AMD_SUPPORTED = [
     ("gfx1101", r"RX 7800(?! ?S)|RX 7700(?! ?S)"),
 ]
 
-TORCH_DEVICE = {"nvidia": "cuda", "amd": "cuda", "intel": "xpu", "cpu": "cpu"}
-LABEL = {"nvidia": "NVIDIA (CUDA)", "amd": "AMD (ROCm)", "intel": "Intel (XPU)", "cpu": "CPU のみ"}
+TORCH_DEVICE = {"nvidia": "cuda", "amd": "cuda", "intel": "xpu", "apple": "mps", "cpu": "cpu"}
+LABEL = {"nvidia": "NVIDIA (CUDA)", "amd": "AMD (ROCm)", "intel": "Intel (XPU)", "apple": "Apple Silicon (MPS)",
+         "cpu": "CPU のみ"}
 
 
 @dataclass
@@ -83,6 +89,8 @@ def torch_args(plan: Plan) -> list[str]:
     """PyTorch を入れる `uv pip install` の引数。torchvision はアプリで使わないので入れない。"""
     if plan.backend == "amd":
         return ["--index", AMD_INDEX, f"torch[device-{plan.gfx}]=={AMD_TORCH}"]
+    if plan.backend == "apple":
+        return ["torch>=2.4"]  # Mac 向けの標準の配布に MPS が入っている
     backend = {"nvidia": "auto", "intel": "xpu", "cpu": "cpu"}[plan.backend]  # auto はドライバの版から CUDA を選ぶ
     return ["--torch-backend", backend, "torch>=2.4"]
 
@@ -96,7 +104,26 @@ def powershell(command: str) -> str:
     return r.stdout.strip()
 
 
+def mac_chip() -> str:
+    """Mac のチップの名前（例: Apple M2 Pro）。分からなければ空。"""
+    try:
+        return subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, encoding="utf-8",
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return ""
+
+
+def choose_plan_mac(machine: str, chip: str = "") -> Plan:
+    """Mac で入れる PyTorch の種類。Apple Silicon だけが GPU (MPS) を使える。"""
+    if machine == "arm64":
+        return Plan("apple", chip or "Apple Silicon")
+    raise ValueError("Intel の Mac には対応していません（PyTorch が Intel の Mac 向けの配布をやめたため）。"
+                     "Apple Silicon（M1 以降）の Mac で実行してください。")
+
+
 def detect_gpus() -> list[dict]:
+    if IS_MAC:
+        return [{"Name": mac_chip() or "Apple Silicon", "PNPDeviceID": None}]
     out = powershell("ConvertTo-Json -InputObject @(Get-CimInstance Win32_VideoController |"
                      " Select-Object Name, PNPDeviceID)")
     return json.loads(out or "[]")
@@ -164,7 +191,8 @@ with torch.autocast(device_type=device, dtype=torch.float16, enabled=device in d
     q = torch.randn(1, 4, 256, 64, device=device)
     z = F.scaled_dot_product_attention(q, q, q)
 assert torch.isfinite(y.float()).all() and torch.isfinite(z.float()).all()
-name = {"cuda": lambda: torch.cuda.get_device_name(0), "xpu": lambda: torch.xpu.get_device_name(0)}.get(device, lambda: "CPU")()
+name = {"cuda": lambda: torch.cuda.get_device_name(0), "xpu": lambda: torch.xpu.get_device_name(0),
+        "mps": lambda: "Apple GPU"}.get(device, lambda: "CPU")()
 print(f"PyTorch {torch.__version__} / {device}: {name}")
 """
 
@@ -239,7 +267,7 @@ def default_settings() -> None:
     settings = ROOT / "cache" / "settings.json"
     if settings.exists():
         return
-    pictures = powershell("[Environment]::GetFolderPath('MyPictures')")
+    pictures = str(Path.home() / "Pictures") if IS_MAC else powershell("[Environment]::GetFolderPath('MyPictures')")
     if pictures:
         settings.parent.mkdir(parents=True, exist_ok=True)
         settings.write_text(json.dumps({"out_dir": str(Path(pictures) / "ShadowDepth")}, ensure_ascii=False, indent=2),
@@ -248,7 +276,7 @@ def default_settings() -> None:
 
 def parse_args(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--backend", choices=["auto", "nvidia", "amd", "intel", "cpu"], default="auto")
+    ap.add_argument("--backend", choices=["auto", "nvidia", "amd", "intel", "apple", "cpu"], default="auto")
     ap.add_argument("--gfx", help="AMD の GPU の型（例: gfx1201）。--backend amd と一緒に使う")
     ap.add_argument("--skip-model", action="store_true", help="モデルを今は取得しない")
     ap.add_argument("--no-shortcut", action="store_true")
@@ -259,7 +287,14 @@ def parse_args(argv=None):
 
 
 def resolve_plan(args, gpus: list[dict]) -> Plan:
+    if IS_MAC:
+        detected = choose_plan_mac(platform.machine(), gpus[0]["Name"] if gpus else "")
+        if args.gfx or args.backend not in ("auto", "apple", "cpu"):
+            raise ValueError("Mac で選べるのは --backend apple か --backend cpu です")
+        return detected if args.backend != "cpu" else Plan("cpu", detected.gpu)
     detected = choose_plan(gpus)
+    if args.backend == "apple":
+        raise ValueError("--backend apple は Mac でだけ選べます")
     if args.backend == "auto":
         if args.gfx:
             raise ValueError("-Gfx は -Backend amd と一緒に指定してください")
@@ -298,6 +333,7 @@ def main(argv=None):
         print(plan.note)
     if plan.backend == "cpu":
         print("注意: CPU では深度の計算がとても遅くなります（1枚に数分かかることがあります）。")
+    retry_cpu = "./install.command --backend cpu" if IS_MAC else "install.cmd -Backend cpu"
 
     uv = os.environ.get("SHADOWDEPTH_UV") or shutil.which("uv") or "uv"
     install_torch = [uv, "pip", "install", "--python", VENV_PYTHON, *torch_args(plan)]
@@ -320,11 +356,13 @@ def main(argv=None):
 
     step("GPU で計算できるか確かめます" if plan.backend != "cpu" else "PyTorch を確かめます")
     if not venv_python(SMOKE, TORCH_DEVICE[plan.backend]):
-        fail("PyTorch の確認に失敗しました。\n"
+        fail("PyTorch の確認に失敗しました。\n" + (
+             "  - macOS を最新にして、もう一度実行してください\n"
+             if IS_MAC else
              "  - グラフィックドライバを最新にして、もう一度実行してください\n"
              "  - 「DLL load failed」と出る場合は Microsoft Visual C++ 再頒布可能パッケージを入れてください\n"
-             "    https://aka.ms/vs/17/release/vc_redist.x64.exe\n"
-             "  - GPU を使わずに入れるには: install.cmd -Backend cpu")
+             "    https://aka.ms/vs/17/release/vc_redist.x64.exe\n") +
+             f"  - GPU を使わずに入れるには: {retry_cpu}")
 
     if not args.skip_model:
         step("深度推定モデルを取得します")
@@ -336,10 +374,10 @@ def main(argv=None):
         if plan.backend != "cpu":
             step("テスト推論をします")
             if not venv_python(INFERENCE):
-                fail("テスト推論に失敗しました。ドライバを最新にするか、install.cmd -Backend cpu を試してください。")
+                fail(f"テスト推論に失敗しました。{'macOS' if IS_MAC else 'ドライバ'}を最新にするか、{retry_cpu} を試してください。")
 
     default_settings()
-    if not has_webview2():
+    if IS_WINDOWS and not has_webview2():
         print("\n[注意] 画面の表示に必要な WebView2 ランタイムが見つかりません。次から入れてください:\n"
               "  https://developer.microsoft.com/microsoft-edge/webview2/")
     if not args.no_shortcut:
@@ -348,8 +386,9 @@ def main(argv=None):
         run([VENV_PYTHON, ROOT / "shadowdepth" / "make_shortcut.py", *places])
 
     step("完了しました")
-    print("スタートメニューなどの ShadowDepth から起動できます。" if not args.no_shortcut
-          else f'起動: "{VENV_PYTHON}" "{ROOT / "shadowdepth" / "app.py"}"')
+    shortcut = ("Launchpad や Spotlight（~/Applications の ShadowDepth）から起動できます。" if IS_MAC
+                else "スタートメニューなどの ShadowDepth から起動できます。")
+    print(shortcut if not args.no_shortcut else f'起動: "{VENV_PYTHON}" "{ROOT / "shadowdepth" / "app.py"}"')
 
 
 if __name__ == "__main__":

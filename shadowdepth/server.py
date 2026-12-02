@@ -14,13 +14,14 @@ import os
 
 # AMD (ROCm) の MIOpen は初回に畳み込みの総当たり計測をして非常に遅いので FAST を既定にする。
 os.environ.setdefault("MIOPEN_FIND_MODE", "FAST")
+# Mac (MPS) で未対応の演算に当たっても止まらず、その部分だけ CPU で計算する。
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import argparse
 import hashlib
 import io
 import json
 import re
-import subprocess
 import tempfile
 import threading
 import time
@@ -32,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 import depth
+import osutil
 import security
 import updates
 from version import VERSION
@@ -539,17 +541,17 @@ class Handler(security.GuardedHandler):
                 # 画面から URL は受け取らず、サーバーが確認したページだけを既定のブラウザで開く
                 if _update is None:
                     return self._json({"error": "新しい版は見つかっていません"}, 404)
-                os.startfile(_update["url"])
+                osutil.open_target(_update["url"])
                 return self._json({"ok": True})
             if url.path == "/api/reveal":
-                # 最後に保存したファイルをエクスプローラーで選択表示（無ければ保存フォルダを開く）
+                # 最後に保存したファイルをエクスプローラー（Mac では Finder）で選択表示（無ければ保存フォルダを開く）
                 out = out_dir()
                 out.mkdir(parents=True, exist_ok=True)
                 target = Path(q["path"]) if "path" in q else None
                 if target and target.exists() and target.resolve().parent == out.resolve():
-                    subprocess.Popen(["explorer", "/select,", str(target.resolve())])
+                    osutil.reveal_file(target.resolve())
                 else:
-                    os.startfile(out)
+                    osutil.open_target(out)
                 return self._json({"ok": True})
             return self._json({"error": "not found"}, 404)
         except ValueError as e:

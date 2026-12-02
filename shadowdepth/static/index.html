@@ -29,9 +29,10 @@
     --shadow-md: 0 1px 2px rgba(40, 28, 96, .05), 0 8px 24px -10px rgba(40, 28, 96, .16);
     --shadow-lg: 0 2px 6px rgba(40, 28, 96, .06), 0 24px 56px -16px rgba(40, 28, 96, .28);
 
-    /* Windows 標準のフォントだけを使う。Noto Sans JP が無い環境は Yu Gothic UI になる */
-    --sans: "Segoe UI Variable Text", "Segoe UI", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
-    --display: "Segoe UI Variable Display", "Segoe UI", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    /* OS に入っているフォントだけを使う。Windows は Segoe UI、Mac は SF（-apple-system）とヒラギノ。
+       Noto Sans JP が無い Windows は Yu Gothic UI になる */
+    --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    --display: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
     --label: 600 11px/1.2 var(--sans);
 
     --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-xl: 12px;
@@ -155,7 +156,7 @@
   .side { width: 284px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bg-elev); border-right: 1px solid var(--line); }
   .brand { display: flex; align-items: center; gap: 11px; padding: 18px 18px 16px; }
   .logo { width: 38px; height: 38px; flex: none; }
-  /* タイトルロゴだけは Windows 標準の Bahnschrift（レンズの刻印のような直線的な字形） */
+  /* タイトルロゴだけは Windows 標準の Bahnschrift（Mac は DIN Alternate）。レンズの刻印のような直線的な字形 */
   .brand-name { display: block; font: 300 25px/1 Bahnschrift, "DIN Alternate", var(--sans); letter-spacing: .01em; }
   .brand-name b { font-weight: 700; }
   .brand-sub { display: block; margin-top: 6px; color: var(--ink-faint); font-size: 11px; line-height: 1.3; }
@@ -1130,11 +1131,20 @@ function layout() {
   cv.height = Math.max(1, Math.round(cssH * dpr * fit));
   placeCropBox(); render();
 }
+const IS_MAC = /Mac/.test(navigator.platform);
 let viewZoom = 1;
 const viewPan = { x: 0, y: 0 };
 function resetViewZoom() { viewZoom = 1; viewPan.x = viewPan.y = 0; }
 stage.addEventListener("wheel", (event) => {
-  if (!event.ctrlKey || !st.photo || st.cropping || st.aiPicking || st.exporting) return;
+  if (!st.photo || st.cropping || st.aiPicking || st.exporting) return;
+  if (!(event.ctrlKey || event.metaKey)) {
+    // 中ボタンの無い Mac では、拡大中の二本指スクロール（トラックパッド・Magic Mouse）で表示位置を動かす
+    if (!IS_MAC || viewZoom === 1) return;
+    event.preventDefault();
+    viewPan.x -= event.deltaX; viewPan.y -= event.deltaY;
+    layout();
+    return;
+  }
   event.preventDefault();
   viewZoom = Math.max(1, Math.min(8, viewZoom * (event.deltaY < 0 ? 1.25 : 0.8)));
   if (viewZoom === 1) resetViewZoom();
@@ -2670,10 +2680,16 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeDrawers();
   if (e.key === "ArrowDown" && !e.target.matches("input, select")) { e.preventDefault(); select(st.idx + 1); }
   if (e.key === "ArrowUp" && !e.target.matches("input, select")) { e.preventDefault(); select(st.idx - 1); }
-  if (e.key === "o" && e.ctrlKey) { e.preventDefault(); pickFiles(); }
+  if (e.key === "o" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); pickFiles(); }
   if (e.key === " " && !e.target.closest("button, input, select, textarea, a")) { e.preventDefault(); setCompare(true); }
 });
 window.addEventListener("keyup", (e) => { if (e.key === " " && st.compare) { e.preventDefault(); setCompare(false); } });
+// Mac では、ショートカットの表示を Ctrl から ⌘ に変える（操作はどちらのキーでも効く）
+if (IS_MAC) {
+  const mac = (text) => text.replace(/Ctrl\+/g, "⌘").replace(/Ctrl/g, "⌘");
+  for (const el of document.querySelectorAll("[title]")) el.title = mac(el.title);
+  for (const el of document.querySelectorAll(".layer-note")) el.textContent = mac(el.textContent);
+}
 buildPanel();
 syncPanel();
 setBrushSize($("#brushSize").value);

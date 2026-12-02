@@ -17,3 +17,5 @@ compare/
 .claude/
 shadowdepth/capture_window.ps1
 shadowdepth/local_models.py
+*.app/
+.DS_Store

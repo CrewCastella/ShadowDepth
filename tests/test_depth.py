@@ -30,9 +30,10 @@ TINY_CONFIG = {
 }
 
 
-def fake_torch(cuda=False, xpu=False):
+def fake_torch(cuda=False, xpu=False, mps=False):
     return SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: cuda),
-                           xpu=SimpleNamespace(is_available=lambda: xpu))
+                           xpu=SimpleNamespace(is_available=lambda: xpu),
+                           backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)))
 
 
 class PickDeviceTest(unittest.TestCase):
@@ -45,8 +46,10 @@ class PickDeviceTest(unittest.TestCase):
     def test_priority(self):
         self.assertEqual(depth.pick_device(fake_torch(cuda=True, xpu=True)), "cuda")  # NVIDIA と AMD
         self.assertEqual(depth.pick_device(fake_torch(xpu=True)), "xpu")  # Intel
+        self.assertEqual(depth.pick_device(fake_torch(mps=True)), "mps")  # Apple Silicon の Mac
+        self.assertEqual(depth.pick_device(fake_torch(xpu=True, mps=True)), "xpu")
         self.assertEqual(depth.pick_device(fake_torch()), "cpu")
-        self.assertEqual(depth.pick_device(SimpleNamespace(cuda=fake_torch().cuda)), "cpu")  # xpu の無い torch
+        self.assertEqual(depth.pick_device(SimpleNamespace(cuda=fake_torch().cuda)), "cpu")  # xpu も mps も無い torch
 
     def test_environment_override(self):
         os.environ["SHADOWDEPTH_DEVICE"] = "cpu"
@@ -79,6 +82,17 @@ class TinyModelTest(unittest.TestCase):
         """
         with mock.patch.object(depth, "AMP_DEVICES", ("cpu",)):
             self.check(depth.predict_inverse_depth(self.model, self.rgb))
+
+    @unittest.skipUnless(torch is not None and torch.backends.mps.is_available(), "Mac (MPS) 以外")
+    def test_mps_matches_cpu(self):
+        """Mac の GPU (MPS) の結果が CPU と一致する。半精度にすると外れるので、MPS は全精度で計算する。"""
+        self.assertNotIn("mps", depth.AMP_DEVICES)
+        expected = depth.predict_inverse_depth(self.model, self.rgb)
+        model = type(self.model)(**TINY_CONFIG).eval()
+        model.load_state_dict(self.model.state_dict())
+        actual = depth.predict_inverse_depth(model.to("mps"), self.rgb)
+        self.check(actual)
+        np.testing.assert_allclose(actual, expected, rtol=1e-3, atol=1e-4)
 
 
 if __name__ == "__main__":

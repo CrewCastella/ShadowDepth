@@ -15,7 +15,8 @@ from pillow_heif import register_heif_opener
 
 register_heif_opener()
 
-# 半精度で計算する GPU の種類。cuda は NVIDIA と AMD (ROCm)、xpu は Intel
+# 半精度で計算する GPU の種類。cuda は NVIDIA と AMD (ROCm)、xpu は Intel。
+# Mac (mps) は入れていない。半精度にすると CPU の結果から外れ、速くもならなかった（乱数の小さなモデルでの比較）
 AMP_DEVICES = ("cuda", "xpu")
 
 REPO = "Ruicheng/moge-2-vitl-normal"
@@ -32,7 +33,7 @@ def is_downloaded() -> bool:
 
 
 def pick_device(torch) -> str:
-    """使うデバイス。環境変数 SHADOWDEPTH_DEVICE (cuda / xpu / cpu) で指定もできる。"""
+    """使うデバイス。環境変数 SHADOWDEPTH_DEVICE (cuda / xpu / mps / cpu) で指定もできる。"""
     forced = os.environ.get("SHADOWDEPTH_DEVICE")
     if forced:
         return forced
@@ -40,6 +41,9 @@ def pick_device(torch) -> str:
         return "cuda"
     if hasattr(torch, "xpu") and torch.xpu.is_available():
         return "xpu"
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    if mps is not None and mps.is_available():  # Apple Silicon の Mac
+        return "mps"
     return "cpu"
 
 

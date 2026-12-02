@@ -1,9 +1,11 @@
 """インストーラの GPU 判定と、入れるパッケージの指定のテスト（何もインストールしない）。"""
 
 import re
+import stat
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "installer"))
 import setup  # noqa: E402
@@ -57,7 +59,56 @@ class ChoosePlanTest(unittest.TestCase):
         self.check([], "cpu")
 
 
+class MacTest(unittest.TestCase):
+    def test_apple_silicon_uses_mps(self):
+        plan = setup.choose_plan_mac("arm64", "Apple M2 Pro")
+        self.assertEqual((plan.backend, plan.gpu), ("apple", "Apple M2 Pro"))
+        self.assertEqual(setup.choose_plan_mac("arm64").gpu, "Apple Silicon")
+        self.assertEqual(setup.TORCH_DEVICE["apple"], "mps")
+        self.assertEqual(setup.torch_args(plan), ["torch>=2.4"])  # CUDA や ROCm の指定を付けない
+
+    def test_intel_mac_is_refused(self):
+        with self.assertRaises(ValueError) as e:
+            setup.choose_plan_mac("x86_64")
+        self.assertIn("Apple Silicon", str(e.exception))
+
+    def test_options_on_mac(self):
+        with mock.patch.object(setup, "IS_MAC", True), mock.patch.object(setup.platform, "machine", lambda: "arm64"):
+            gpus = [{"Name": "Apple M5", "PNPDeviceID": None}]
+            resolve = lambda argv: setup.resolve_plan(setup.parse_args(argv), gpus)  # noqa: E731
+            self.assertEqual(resolve([]).backend, "apple")
+            self.assertEqual(resolve(["--backend", "apple"]).backend, "apple")
+            self.assertEqual(resolve(["--backend", "cpu"]).backend, "cpu")
+            for argv in (["--backend", "nvidia"], ["--backend", "amd", "--gfx", "gfx1100"], ["--gfx", "gfx1100"]):
+                with self.subTest(argv=argv), self.assertRaises(ValueError):
+                    resolve(argv)
+
+    def test_apple_backend_is_refused_elsewhere(self):
+        with mock.patch.object(setup, "IS_MAC", False), self.assertRaises(ValueError):
+            setup.resolve_plan(setup.parse_args(["--backend", "apple"]), [])
+
+    def test_venv_python_location(self):
+        expected = ("Scripts", "python.exe") if setup.IS_WINDOWS else ("bin", "python")
+        self.assertEqual(setup.VENV_PYTHON, setup.VENV.joinpath(*expected))
+
+    def test_command_file_is_runnable(self):
+        path = setup.ROOT / "install.command"
+        self.assertTrue(path.stat().st_mode & stat.S_IXUSR, "実行権限が無いと、ダブルクリックしても開けない")
+        data = path.read_bytes()
+        self.assertTrue(data.startswith(b"#!/bin/bash\n"))
+        self.assertNotIn(b"\r", data)  # CRLF だとシェルが動かない
+        script = data.decode("utf-8")
+        self.assertIn('installer/setup.py "$@"', script)
+        self.assertIn("arm64", script)
+
+
 class OptionsTest(unittest.TestCase):
+    def setUp(self):
+        # Windows の GPU 判定の確認なので、Mac で実行しても Windows として扱う
+        patcher = mock.patch.object(setup, "IS_MAC", False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def plan(self, argv, gpus):
         return setup.resolve_plan(setup.parse_args(argv), gpus)
 

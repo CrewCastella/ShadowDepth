@@ -1,10 +1,17 @@
-"""アイコンを作り、ShadowDepth のショートカット（.lnk）を作成する。
+"""アイコンを作り、ShadowDepth のショートカットを作成する。
+
+Windows では ShadowDepth.lnk、Mac では ShadowDepth.app（ダブルクリックで起動できるアプリ）を作る。
 
 usage: python shadowdepth/make_shortcut.py [--desktop] [--startmenu]
-  既定ではプロジェクト直下に ShadowDepth.lnk を作る。指定した場所にも作る。
+  既定ではプロジェクト直下に作る。指定した場所にも作る
+  （--startmenu は Windows ではスタートメニュー、Mac では ~/Applications）。
 """
 
 import argparse
+import plistlib
+import shlex
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -14,9 +21,10 @@ from PIL import Image, ImageDraw, ImageFilter
 APP_DIR = Path(__file__).resolve().parent
 PROJECT = APP_DIR.parent
 ICON = APP_DIR / "shadowdepth.ico"
+ICON_PNG = APP_DIR / "shadowdepth.png"  # Mac の Dock に出すアイコン
 
 
-def make_icon() -> None:
+def draw_icon():
     s = 512
     im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     bg = Image.new("RGBA", (s, s), (0, 0, 0, 0))
@@ -33,6 +41,11 @@ def make_icon() -> None:
     d = ImageDraw.Draw(im)
     d.ellipse([176, 176, 336, 336], outline=(255, 255, 255, 255), width=22)
     d.ellipse([240, 240, 272, 272], fill=(255, 255, 255, 255))
+    return im
+
+
+def make_icon() -> None:
+    im = draw_icon()
     im.save(ICON, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
@@ -56,6 +69,64 @@ $s.Save()
     print(f"created {path}")
 
 
+LAUNCHER = """#!/bin/sh
+# ShadowDepth を起動する。フォルダを移動したときは、install.command をもう一度実行する。
+exec {python} {app}
+"""
+
+
+def make_app(path: Path) -> None:
+    """Mac のアプリ（ShadowDepth.app）を作る。中身は、.venv の Python で app.py を起動するだけ。"""
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+    macos, resources = path / "Contents" / "MacOS", path / "Contents" / "Resources"
+    macos.mkdir(parents=True)
+    resources.mkdir(parents=True)
+
+    launcher = macos / "ShadowDepth"
+    # sys.executable は .venv/bin/python。実体にたどらずに使うと、.venv のパッケージが読み込まれる
+    launcher.write_text(LAUNCHER.format(python=shlex.quote(sys.executable), app=shlex.quote(str(APP_DIR / "app.py"))),
+                        encoding="utf-8")
+    launcher.chmod(launcher.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    draw_icon().save(resources / "ShadowDepth.icns", format="ICNS")
+    with (path / "Contents" / "Info.plist").open("wb") as f:
+        plistlib.dump({
+            "CFBundleName": "ShadowDepth",
+            "CFBundleDisplayName": "ShadowDepth",
+            "CFBundleIdentifier": "io.github.crewcastella.shadowdepth",
+            "CFBundleExecutable": "ShadowDepth",
+            "CFBundleIconFile": "ShadowDepth",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": app_version(),
+            "LSApplicationCategoryType": "public.app-category.photography",
+            "LSMinimumSystemVersion": "12.0",
+            "NSHighResolutionCapable": True,
+        }, f)
+    # アイコンの表示を更新させる
+    path.touch()
+    print(f"created {path}")
+
+
+def app_version() -> str:
+    sys.path.insert(0, str(APP_DIR))
+    from version import VERSION
+
+    return VERSION
+
+
+def main_mac(args) -> None:
+    make_app(PROJECT / "ShadowDepth.app")
+    if args.startmenu:
+        folder = Path.home() / "Applications"
+        folder.mkdir(exist_ok=True)
+        make_app(folder / "ShadowDepth.app")
+    if args.desktop:
+        make_app(Path.home() / "Desktop" / "ShadowDepth.app")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--desktop", action="store_true")
@@ -63,6 +134,10 @@ def main():
     args = ap.parse_args()
     if not ICON.exists():
         make_icon()
+    if not ICON_PNG.exists():
+        draw_icon().save(ICON_PNG)
+    if sys.platform == "darwin":
+        return main_mac(args)
     make_lnk(PROJECT / "ShadowDepth.lnk")
     for wanted, folder in [(args.desktop, "Desktop"), (args.startmenu, "Programs")]:
         if wanted:

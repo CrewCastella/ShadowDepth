@@ -18,7 +18,7 @@ ShadowDepth の詳しい仕様と開発情報をまとめた、AI 向けの資�
 ## 概要
 
 撮影した写真に、あとからピントを合わせ直してボケを付け、奥行き（深度）を使ったレタッチもできる
-Windows アプリです。VRゲームの写真を想定しています。
+Windows / Mac アプリです。VRゲームの写真を想定しています。
 
 深度の推定は [MoGe-2 ViT-L](https://huggingface.co/Ruicheng/moge-2-vitl-normal) を使い、すべてローカルで
 処理します。写真を外部に送ることはありません。通信するのは、インストール、モデルの取得、起動時の更新の確認の
@@ -27,6 +27,7 @@ Windows アプリです。VRゲームの写真を想定しています。
 ## 動作環境の詳細
 
 NVIDIA（CUDA）と Intel Arc は検証していません。開発者はどちらの GPU でも、インストールも動作も試していません。
+Mac（Apple Silicon）は、M5 でインストール、起動、深度の計算、被写体選択（SAM）まで確認しています。
 インストーラは対応する PyTorch を選びますが、動くとは限りません。
 
 | GPU | インストーラが入れるもの | 動作確認 |
@@ -35,6 +36,7 @@ NVIDIA（CUDA）と Intel Arc は検証していません。開発者はどち�
 | AMD RADEON RX 9070 / 9060 シリーズ、AI PRO R9700 など | ROCm 版 PyTorch 2.15 (ROCm 10.2.0) | RX 9070 XT で、インストールから保存まで確認済み。ほかの型番は未確認 |
 | AMD RADEON RX 7900 / 7800 / 7700 シリーズ | 同上 | 未確認 |
 | Intel Arc | XPU 版 PyTorch | 未検証 |
+| Mac（Apple Silicon） | 標準の PyTorch（MPS 対応。Windows の表と違い、自動判定は不要） | M5 で、インストールから深度の計算と被写体選択まで確認済み。ほかのチップは未確認 |
 | 上記以外、GPU なし | CPU 版 PyTorch | とても遅い（開発機の CPU 処理では 1 枚に約 5 分。CPU 版 PyTorch での速度は未確認） |
 
 ほかの RADEON は自動では CPU 版になります。ROCm を試す場合は、下の「インストーラのオプション」の
@@ -43,6 +45,32 @@ NVIDIA（CUDA）と Intel Arc は検証していません。開発者はどち�
 RADEON RX 9070 XT の場合、ダウンロードは PyTorch が約 1.7GB と深度推定モデルが約 1.3GB、インストール後の容量は
 環境（`.venv`）が約 4.4GB と深度推定モデルが約 1.3GB です。被写体選択モデルと作業分を含めて 8GB 以上の空きを
 おすすめします。ほかの GPU ではサイズが変化します。
+
+## Mac の詳細
+
+- 対象は macOS 12 以降の Apple Silicon（M1 以降）です。Intel の Mac は、PyTorch が配布をやめているため非対応で、
+  インストーラが理由を表示して止まります。
+- インストールは、ソースの `install.command`（`install.ps1` の Mac 版。`uv` と Python 3.12 を用意し、
+  `installer/setup.py` を呼ぶ）です。ZIP からの実行は Gatekeeper の確認が出るので、右クリックの「開く」で実行します。
+  `-DryRun` などは `./install.command --dry-run` のように、`setup.py` の `--` 付きの名前で渡します
+  （`--backend apple|cpu`、`--skip-model`、`--no-shortcut`、`--force`）。
+- 起動用に `ShadowDepth.app` を、アプリのフォルダ、`~/Applications`、デスクトップに作ります
+  （`shadowdepth/make_shortcut.py`）。中身は `.venv/bin/python shadowdepth/app.py` を起動するだけの
+  シェルスクリプトで、署名はしていません。フォルダを移動したら `install.command` を再実行します。
+- 画面は WKWebView（pywebview）です。深度の計算とレイヤーの AI 選択は MPS で動かします。MPS では半精度にせず
+  全精度で計算します（乱数の小さなモデルでの比較で、半精度は CPU の結果から外れ、速くもならなかったため）。
+  未対応の演算は `PYTORCH_ENABLE_MPS_FALLBACK=1` で CPU に回します。
+- Windows と Mac で違う処理（既定のアプリで開く、Finder で表示、エラー表示、`site-packages` の場所など）は
+  `shadowdepth/osutil.py` にまとめています。
+- 画面の `Ctrl` は、Mac では `⌘` と表示します。操作は `Ctrl` と `⌘` のどちらでも効きます。中ボタンが無い Mac では、
+  拡大中の二本指スクロールで表示位置を動かします。
+- 確認した内容（M5）: `install.command` の通し実行（モデルの取得とテスト推論を含む）、4K の写真 1 枚の深度の計算
+  （約 2.3 秒）と被写体選択（初回約 9 秒、2 回目以降約 1.4 秒）。SAM の入力が float64 だと MPS で止まるため、
+  float32 に直しています（`segmentation.py`）。
+- 画面からの確認（M5）: `ShadowDepth.app` の起動、「写真を開く」のファイル選択ダイアログ、4K の写真の読み込みと深度の計算、
+  ピント位置の変更（WebGL のボケ）、「保存」（PNG の書き出し）、保存先フォルダを開くボタン（Finder が前面になるところまで）。
+- 検証できていないこと: ドラッグ&ドロップ、画面からの AI での被写体選択（API からは確認済み）、
+  レタッチの各項目、⌘ の表示とショートカット、ZIP でダウンロードした場合の Gatekeeper の表示、M5 以外のチップ。
 
 ## インストールの詳細
 
@@ -209,10 +237,12 @@ RADEON RX 9070 XT の場合、ダウンロードは PyTorch が約 1.7GB と深�
 | `shadowdepth/security.py` | サーバーへの要求の確認（Host、トークン、Sec-Fetch-Site） |
 | `shadowdepth/depth.py` | MoGe-2 ViT-L での深度推定 |
 | `shadowdepth/segmentation.py` | 囲んだ範囲からの被写体選択（SAM と深度） |
+| `shadowdepth/osutil.py` | Windows と Mac の違い（既定のアプリで開く、エラー表示など） |
+| `shadowdepth/make_shortcut.py` | ショートカット（Windows は `.lnk`、Mac は `ShadowDepth.app`）とアイコンの作成 |
 | `shadowdepth/updates.py` / `version.py` | 更新の確認と、版の番号・配布元 |
 | `shadowdepth/static/` | 画面（`index.html`）と、レタッチ・トリミング・履歴・編集の保存 |
 | `shadowdepth/moge2/` | 取り込んだ MoGe と DINOv2 のコード |
-| `install.cmd` / `install.ps1` / `installer/setup.py` | インストール |
+| `install.cmd` / `install.ps1` / `install.command` / `installer/setup.py` | インストール（Windows は `.cmd` と `.ps1`、Mac は `.command`） |
 | `installer/ShadowDepth.nsi` / `installer/wizard/` | 配布用 exe とインストーラの画面 |
 | `tests/` | テスト |
 
@@ -222,7 +252,7 @@ RADEON RX 9070 XT の場合、ダウンロードは PyTorch が約 1.7GB と深�
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ```
 
-テストはモデルの重みを取得せず、GPU も使いません。レタッチの計算（`shadowdepth/static/retouch.js`）、
+テストはモデルの重みを取得せず、GPU も使いません（Mac では、MPS の結果が CPU と一致するかを確かめるテストだけ MPS を使います）。レタッチの計算（`shadowdepth/static/retouch.js`）、
 トリミングの枠の計算（`crop.js`）、編集の履歴（`history.js`）のテストには Node.js を使います
 （`node tests/retouch_test.js`、`node tests/crop_test.js`、`node tests/history_test.js` でも実行できます。
 Node.js が無ければ飛ばされます）。
